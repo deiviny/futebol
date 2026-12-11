@@ -171,10 +171,17 @@ $(function () {
             '<div class="placar-time">' + esc(L.nome) + '</div></div>';
     }
 
-    function elencoCol(L) {
+    // Com a partida rolando (mexe), tocar no nome abre as opções do jogador (ex.: contundido).
+    function elencoCol(L, mexe) {
         var h = '<div class="elenco-col" style="--team:' + esc(L.cor) + '">';
         L.jogadores.forEach(function (p) {
-            h += '<div>' + esc(p.nome) + (p.emprestado ? '<span class="emp" title="Veio do ' + esc(p.origem || '') + '">emprestado</span>' : '') + '</div>';
+            var nome = esc(p.nome) + (p.emprestado ? '<span class="emp" title="Veio do ' + esc(p.origem || '') + '">emprestado</span>' : '');
+            h += mexe
+                ? '<div><button type="button" class="btn-plain elenco-btn" data-act="mover" data-id="' + p.id_jogador + '" data-nome="' + esc(p.nome) + '" aria-label="Opções de ' + esc(p.nome) + '">' + nome + '</button></div>'
+                : '<div>' + nome + '</div>';
+        });
+        (L.contundidos || []).forEach(function (p) {
+            h += '<div style="color:var(--label-2);text-decoration:line-through">' + esc(p.nome) + '</div>';
         });
         return h + '</div>';
     }
@@ -184,7 +191,8 @@ $(function () {
             '<div class="placar-card"><div class="placar">' + ladoPlacar(P, 'a', true) +
             '<div class="placar-meio"><div class="placar-tempo" id="timerPartida">00:00</div><div class="placar-x">×</div></div>' +
             ladoPlacar(P, 'b', true) + '</div>' +
-            '<div class="elencos">' + elencoCol(P.a) + elencoCol(P.b) + '</div></div>';
+            '<div class="elencos">' + elencoCol(P.a, J.aberto) + elencoCol(P.b, J.aberto) + '</div></div>' +
+            (J.aberto ? '<div class="sec-foot">Alguém se machucou? Toque no nome dele para tirar da partida; o 1º da lista entra no lugar.</div>' : '');
 
         h += '<div class="sec-title">Gols</div><div class="inset-list">';
         if (P.gols.length) {
@@ -336,6 +344,15 @@ $(function () {
         var antes = !J.tem_partidas && !aoVivo;
         var mexe = J.aberto;
         var h = '';
+
+        if (J.contundidos.length) {
+            h += '<div class="sec-title">Contundidos</div><div class="inset-list">';
+            J.contundidos.forEach(function (p) {
+                h += '<div class="row-item"><div class="row-main"><div class="row-title">' + esc(p.nome) + '<span class="emp cinza">contundido</span></div></div>' +
+                    '<div class="row-end">' + (mexe ? '<button type="button" class="btn-ios peq sec" data-act="contundido-volta" data-id="' + p.id_jogador + '">Voltou a jogar</button>' : '') + '</div></div>';
+            });
+            h += '</div><div class="sec-foot">Ficam fora do sorteio e da lista de espera. Ao desmarcar, o jogador volta para o fim da lista.</div>';
+        }
 
         if (J.sem_time.length) {
             h += '<div class="sec-title">Chegaram depois do sorteio</div><div class="inset-list">';
@@ -567,6 +584,15 @@ $(function () {
         return h;
     }
 
+    // Mensagem de cobrança de um jogador: o jogo do dia, o valor dele e o Pix copia e cola.
+    function mensagemCobranca(p, f) {
+        return 'Oi, ' + p.nome.split(' ')[0] + '! Tudo bem?\n\n' +
+            'Segue a cobrança do futebol de *' + J.data_fmt + '* (' + J.grupo_nome + ').\n' +
+            'Valor: *' + moeda(p.valor) + '*\n\n' +
+            'Pix copia e cola:\n' + f.codigo_pix + '\n\n' +
+            'Depois de pagar, se puder, me mande o comprovante. Obrigado!';
+    }
+
     // ----- jogo finalizado: Pix e pagamentos -----
     function blocoFinalizado() {
         var f = J.fechamento;
@@ -582,10 +608,12 @@ $(function () {
 
         h += '<div class="sec-title">Quem já pagou</div><div class="inset-list">';
         f.pagamentos.forEach(function (p) {
-            var msg = 'Oi, ' + p.nome.split(' ')[0] + '! ' + f.mensagem_whatsapp;
-            h += '<div class="row-item"><div class="row-main"><div class="row-title">' + esc(p.nome) + '</div><div class="row-sub">' + moeda(p.valor) + '</div></div>' +
+            var msg = mensagemCobranca(p, f);
+            var link = esc(whatsappLink(msg, p.whatsapp));
+            var nome = p.pago || !p.whatsapp ? esc(p.nome)
+                : '<a target="_blank" rel="noopener" href="' + link + '" title="Cobrar pelo WhatsApp" style="color:inherit">' + esc(p.nome) + ' <span style="color:var(--green, #34C759);font-size:13px">· cobrar no WhatsApp</span></a>';
+            h += '<div class="row-item"><div class="row-main"><div class="row-title">' + nome + '</div><div class="row-sub">' + moeda(p.valor) + '</div></div>' +
                 '<div class="row-end">' +
-                (p.pago ? '' : '<a class="btn-plain" style="font-size:15px" target="_blank" rel="noopener" href="' + esc(whatsappLink(msg, p.whatsapp)) + '">Cobrar</a>') +
                 '<label class="ios-switch" title="Marcar como pago"><input type="checkbox" data-act="pago" data-id="' + p.id_jogador + '"' + (p.pago ? ' checked' : '') + ' aria-label="Pago por ' + esc(p.nome) + '"><span></span></label>' +
                 '</div></div>';
         });
@@ -661,6 +689,9 @@ $(function () {
                 confirmar('Reabrir a partida? O time que saiu volta para a quadra com o colete que tinha e sai da lista de espera.', 'Reabrir partida', false, function () {
                     chama('partida_reabrir', { id_partida: $b.data('partida') }, aviso);
                 });
+                break;
+            case 'contundido-volta':
+                chama('contundido', { id_jogador: id, marcar: 0 }, aviso);
                 break;
             case 'time-add':
                 chama('time_adicionar', { id_jogador: id }, aviso);
@@ -906,7 +937,14 @@ $(function () {
                 opcaoMover('data-dir="descer"', 'Descer uma posição', !ultimo ? 'passa para ' + (idx + 2) + 'º' : '', ultimo) +
                 opcaoMover('data-dir="fim"', 'Último da lista', '', ultimo);
         } else if (livre) {
+            h += opcaoMover('data-tirar="1"', 'Não vai jogar: tirar do time',
+                J.fila.length ? esc(J.fila[0].nome) + ' (1º da lista) entra no lugar e ele passa a ser o 1º da lista' : 'ele passa a ser o 1º da lista', false);
             h += opcaoMover('data-dir="fila"', 'Tirar da quadra', 'vai para o fim da lista de espera', false);
+        }
+        if (J.aberto && (idx >= 0 || meuTime)) {
+            var subLes = idx >= 0 ? 'sai da lista até ser desmarcado'
+                : (J.fila.length ? esc(J.fila[0].nome) + ' (1º da lista) entra no lugar' : 'sai do time (a lista está vazia)') + '; fica fora até ser desmarcado';
+            h += opcaoMover('data-contundido="1"', 'Contundido (machucou)', subLes, false);
         }
         if (livre) {
             J.times.forEach(function (t) {
@@ -915,7 +953,9 @@ $(function () {
                     'colete ' + esc(t.colete_nome) + ', fica com ' + nomeTime(t.jogadores.length + 1), false);
             });
         }
-        h += opcaoMover('data-trocar="1"', 'Trocar de lugar com…', 'cada um fica no lugar do outro', false);
+        if (!(meuTime && J.partida_atual)) {
+            h += opcaoMover('data-trocar="1"', 'Trocar de lugar com…', 'cada um fica no lugar do outro', false);
+        }
         h += '</div>';
         $('#listaMover').html(h);
         abrirFolha('#modalMover');
@@ -969,6 +1009,16 @@ $(function () {
     });
 
     $('#listaMover').on('click', '[data-trocar]', listaTroca);
+
+    $('#listaMover').on('click', '[data-tirar]', function () {
+        $('#modalMover').modal('hide');
+        chama('tirar_do_time', { id_jogador: moverJogador }, aviso);
+    });
+
+    $('#listaMover').on('click', '[data-contundido]', function () {
+        $('#modalMover').modal('hide');
+        chama('contundido', { id_jogador: moverJogador, marcar: 1 }, aviso);
+    });
 
     $('#listaMover').on('click', '[data-com]', function () {
         var outro = $(this).data('com');

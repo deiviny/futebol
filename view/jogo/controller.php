@@ -93,6 +93,19 @@ try {
             $output['mensagem'] = 'Jogador mudou de time';
             break;
 
+        case 'tirar_do_time':
+            $entrou = (new Times($sess))->tirarDoTime($id, $idJogador);
+            $output['mensagem'] = $entrou ? $entrou . ' entrou no lugar. Quem saiu é o 1º da lista' : 'Saiu do time e é o 1º da lista';
+            break;
+
+        case 'contundido':
+            $marcar = !empty($_POST['marcar']) && $_POST['marcar'] !== '0';
+            $entrou = (new Times($sess))->contundido($id, $idJogador, $marcar);
+            $output['mensagem'] = $marcar
+                ? ($entrou ? 'Marcado como contundido. ' . $entrou . ' entrou no lugar' : 'Marcado como contundido')
+                : 'Voltou a jogar';
+            break;
+
         case 'por_time':
             (new Times($sess))->alterarPorTime($id, isset($_POST['jogadores_por_time']) ? (int) $_POST['jogadores_por_time'] : 0);
             $output['mensagem'] = 'Agora são ' . (int) $_POST['jogadores_por_time'] . ' por time';
