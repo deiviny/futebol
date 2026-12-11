@@ -95,7 +95,7 @@ class Jogos extends Conect
         $idGrupo = (int) $jogo['id_grupo'];
 
         $presencas = $this->consulta(
-            'SELECT p.id_jogador, p.resposta, p.confirmado_em, p.chegada_em, j.nome, j.whatsapp, gj.score
+            'SELECT p.id_jogador, p.resposta, p.confirmado_em, p.chegada_em, p.contundido_em, j.nome, j.whatsapp, gj.score
              FROM jogos_presencas p
              JOIN jogadores j ON j.id = p.id_jogador
              LEFT JOIN grupos_jogadores gj ON gj.id_grupo = ? AND gj.id_jogador = p.id_jogador
@@ -114,6 +114,7 @@ class Jogos extends Conect
                 'whatsapp' => $p['whatsapp'],
                 'score' => (float) $p['score'],
                 'chegou' => $p['chegada_em'] !== null,
+                'contundido' => $p['contundido_em'] !== null,
                 'ordem_chegada' => null,
             ];
             if ($p['resposta'] === 'confirmado') {
@@ -155,9 +156,15 @@ class Jogos extends Conect
         }
         $sorteado = $this->foiSorteado($id);
         $semTime = [];
+        $contundidos = [];
+        foreach ($confirmados as $c) {
+            if ($c['chegou'] && $c['contundido']) {
+                $contundidos[] = ['id_jogador' => $c['id_jogador'], 'nome' => $c['nome']];
+            }
+        }
         if ($sorteado) {
             foreach ($confirmados as $c) {
-                if ($c['chegou'] && !isset($escalados[$c['id_jogador']])) {
+                if ($c['chegou'] && !$c['contundido'] && !isset($escalados[$c['id_jogador']])) {
                     $semTime[] = ['id_jogador' => $c['id_jogador'], 'nome' => $c['nome'], 'score' => $c['score']];
                 }
             }
@@ -200,6 +207,7 @@ class Jogos extends Conect
             'times' => $times,
             'sorteado' => $sorteado,
             'sem_time' => $semTime,
+            'contundidos' => $contundidos,
             'diferenca' => $diferenca,
             'pix_configurado' => !empty($jogo['pix_chave']),
             'goleiros' => self::goleiros($jogo),

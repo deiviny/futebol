@@ -1076,13 +1076,18 @@ class Partidas extends Conect
     private function detalhePartida(array $p)
     {
         $stmt = $this->_conexao->prepare(
-            'SELECT pj.id_jogador, j.nome, pj.lado, pj.emprestado, pj.nome_time_origem
+            'SELECT pj.id_jogador, j.nome, pj.lado, pj.emprestado, pj.nome_time_origem, pj.saiu_contundido
              FROM jogos_partidas_jogadores pj JOIN jogadores j ON j.id = pj.id_jogador
              WHERE pj.id_partida = ? ORDER BY j.nome ASC'
         );
         $stmt->execute([(int) $p['id']]);
         $jogadores = ['a' => [], 'b' => []];
+        $contundidos = ['a' => [], 'b' => []]; // saíram machucados no meio: jogaram, mas não estão mais em quadra
         foreach ($stmt->fetchAll() as $l) {
+            if ($l['saiu_contundido'] === 's') {
+                $contundidos[$l['lado']][] = ['id_jogador' => (int) $l['id_jogador'], 'nome' => $l['nome']];
+                continue;
+            }
             $jogadores[$l['lado']][] = [
                 'id_jogador' => (int) $l['id_jogador'],
                 'nome' => $l['nome'],
@@ -1124,7 +1129,7 @@ class Partidas extends Conect
         $inicio = strtotime($p['iniciada_em']);
         $fim = $emAndamento ? time() : strtotime($p['finalizada_em']);
 
-        $lado = function ($l) use ($p, $jogadores, $placar) {
+        $lado = function ($l) use ($p, $jogadores, $contundidos, $placar) {
             return [
                 'id_time' => (int) $p['id_time_' . $l],
                 'entrou' => $p['id_time_entrou'] !== null && (int) $p['id_time_entrou'] === (int) $p['id_time_' . $l],
@@ -1134,6 +1139,7 @@ class Partidas extends Conect
                 'cor' => $p['cor_' . $l],
                 'gols' => $placar[$l],
                 'jogadores' => $jogadores[$l],
+                'contundidos' => $contundidos[$l],
             ];
         };
 

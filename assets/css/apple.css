@@ -504,3 +504,6 @@ a.row-item:active, .row-item.tappable:active { background: var(--fill); }
     border-radius: var(--r-lg); font-weight: 600; font-size: 15px;
     background: color-mix(in srgb, var(--team, #007AFF) 15%, var(--bg-elev));
 }
+
+/* Nome do jogador na partida ao vivo: toca para abrir as opções (ex.: contundido) */
+.elenco-btn { color: inherit; padding: 0; font: inherit; text-align: inherit; }

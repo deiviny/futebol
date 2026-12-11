@@ -54,6 +54,7 @@ class Times extends Conect
              FROM jogos_presencas p
              LEFT JOIN grupos_jogadores gj ON gj.id_grupo = ? AND gj.id_jogador = p.id_jogador
              WHERE p.id_jogo = ? AND p.resposta = 'confirmado' AND p.chegada_em IS NOT NULL
+               AND p.contundido_em IS NULL
              ORDER BY p.chegada_em ASC, p.id ASC"
         );
         $stmt->execute([(int) $jogo['id_grupo'], (int) $jogo['id']]);
@@ -173,6 +174,10 @@ class Times extends Conect
         );
         $stmt->execute([(int) $jogo['id'], (int) $idJogador]);
         $this->exige($stmt->fetch(), 'Marque a chegada do jogador antes de incluí-lo na lista.');
+
+        $stmt = $this->_conexao->prepare('SELECT 1 FROM jogos_presencas WHERE id_jogo = ? AND id_jogador = ? AND contundido_em IS NOT NULL');
+        $stmt->execute([(int) $jogo['id'], (int) $idJogador]);
+        $this->exige(!$stmt->fetch(), 'Este jogador está contundido. Desmarque antes de colocá-lo na lista.');
 
         $this->_conexao->beginTransaction();
         try {
@@ -569,7 +574,171 @@ class Times extends Conect
         }
     }
 
+    /**
+     * O jogador do time avisou que não vai jogar: sai do time, o primeiro da lista de espera
+     * entra no lugar dele (mesma posição) e ele passa a ser o primeiro da lista.
+     * Só entre uma partida e outra (com a partida rolando, use "contundido").
+     *
+     * @return string|null nome de quem entrou no lugar (null se a lista estava vazia)
+     */
+    public function tirarDoTime($idJogo, $idJogador)
+    {
+        $jogo = $this->jogoDoUsuario($idJogo);
+        $this->exigeJogoAberto($jogo);
+        $id = (int) $jogo['id'];
+
+        $this->_conexao->beginTransaction();
+        try {
+            $this->travaJogo($id);
+            $this->exige(!$this->partidaAberta($id), 'Há uma partida em andamento. Se ele se machucou, marque como contundido.');
+
+            $lugar = $this->lugarDoJogador($id, $idJogador);
+            $this->exige($lugar && $lugar['onde'] === 'time', 'Este jogador não está em um time.');
+
+            $primeiro = $this->primeiroDaFila($id);
+            if ($primeiro) {
+                // Quem estava em 1º assume o lugar no time; quem saiu fica com o 1º lugar da lista.
+                $stmt = $this->_conexao->prepare('UPDATE jogos_times_jogadores SET id_jogador = ?, score = ? WHERE id = ?');
+                $stmt->execute([(int) $primeiro['id_jogador'], $primeiro['score'], $lugar['id']]);
+
+                $stmt = $this->_conexao->prepare('UPDATE jogos_fila SET id_jogador = ?, score = ?, id_partida_saiu = NULL WHERE id = ?');
+                $stmt->execute([$lugar['id_jogador'], $lugar['score'], (int) $primeiro['id']]);
+            } else {
+                $stmt = $this->_conexao->prepare('DELETE FROM jogos_times_jogadores WHERE id = ?');
+                $stmt->execute([$lugar['id']]);
+
+                $stmt = $this->_conexao->prepare('INSERT INTO jogos_fila (id_jogo, id_jogador, ordem, score) VALUES (?, ?, 0, ?)');
+                $stmt->execute([$id, $lugar['id_jogador'], $lugar['score']]);
+            }
+            $this->gravaOrdem($id, $this->idsDaFila($id));
+
+            $this->_conexao->commit();
+        } catch (\Exception $e) {
+            $this->_conexao->rollBack();
+            throw $e;
+        }
+
+        return $primeiro ? $this->nomeDoJogador((int) $primeiro['id_jogador']) : null;
+    }
+
+    /**
+     * Marca (ou desmarca) o jogador como contundido. Pode ser no meio da partida.
+     *
+     * Marcar: se está em um time, o primeiro da lista de espera entra no lugar dele (e, com a
+     * partida rolando, passa a valer na partida, do mesmo lado); se está na lista, sai dela.
+     * Contundido fica fora do sorteio e da lista até ser desmarcado.
+     * Desmarcar: volta para o fim da lista de espera (ou, antes do sorteio, volta a entrar nele).
+     *
+     * @return string|null nome de quem entrou no lugar dele
+     */
+    public function contundido($idJogo, $idJogador, $marcar)
+    {
+        $jogo = $this->jogoDoUsuario($idJogo);
+        $this->exigeJogoAberto($jogo);
+        $id = (int) $jogo['id'];
+        $entrou = null;
+
+        $this->_conexao->beginTransaction();
+        try {
+            $this->travaJogo($id);
+
+            $stmt = $this->_conexao->prepare(
+                "SELECT id, contundido_em FROM jogos_presencas
+                 WHERE id_jogo = ? AND id_jogador = ? AND resposta = 'confirmado' AND chegada_em IS NOT NULL"
+            );
+            $stmt->execute([$id, (int) $idJogador]);
+            $presenca = $stmt->fetch();
+            $this->exige($presenca, 'O jogador precisa ter chegado para ser marcado como contundido.');
+
+            if ($marcar) {
+                $this->exige($presenca['contundido_em'] === null, 'Este jogador já está marcado como contundido.');
+                $lugar = $this->lugarDoJogador($id, $idJogador);
+
+                if ($lugar && $lugar['onde'] === 'time') {
+                    $primeiro = $this->primeiroDaFila($id);
+                    if ($primeiro) {
+                        $stmt = $this->_conexao->prepare('UPDATE jogos_times_jogadores SET id_jogador = ?, score = ? WHERE id = ?');
+                        $stmt->execute([(int) $primeiro['id_jogador'], $primeiro['score'], $lugar['id']]);
+                        $stmt = $this->_conexao->prepare('DELETE FROM jogos_fila WHERE id = ?');
+                        $stmt->execute([(int) $primeiro['id']]);
+                        $entrou = (int) $primeiro['id_jogador'];
+                    } else {
+                        $stmt = $this->_conexao->prepare('DELETE FROM jogos_times_jogadores WHERE id = ?');
+                        $stmt->execute([$lugar['id']]);
+                    }
+
+                    // Partida rolando: quem entrou passa a jogar do mesmo lado; quem saiu continua na foto, marcado.
+                    $stmt = $this->_conexao->prepare(
+                        "SELECT pj.id, pj.id_partida, pj.lado FROM jogos_partidas_jogadores pj
+                         JOIN jogos_partidas p ON p.id = pj.id_partida
+                         WHERE p.id_jogo = ? AND p.situacao = 'em_andamento' AND pj.id_jogador = ?"
+                    );
+                    $stmt->execute([$id, (int) $idJogador]);
+                    $naPartida = $stmt->fetch();
+                    if ($naPartida) {
+                        $stmt = $this->_conexao->prepare("UPDATE jogos_partidas_jogadores SET saiu_contundido = 's' WHERE id = ?");
+                        $stmt->execute([(int) $naPartida['id']]);
+                        if ($entrou) {
+                            $stmt = $this->_conexao->prepare(
+                                "INSERT INTO jogos_partidas_jogadores (id_partida, id_jogador, lado, emprestado) VALUES (?, ?, ?, 'n')
+                                 ON DUPLICATE KEY UPDATE lado = VALUES(lado), saiu_contundido = 'n'"
+                            );
+                            $stmt->execute([(int) $naPartida['id_partida'], $entrou, $naPartida['lado']]);
+                        }
+                    }
+                } elseif ($lugar) {
+                    $stmt = $this->_conexao->prepare('DELETE FROM jogos_fila WHERE id = ?');
+                    $stmt->execute([$lugar['id']]);
+                }
+                $this->gravaOrdem($id, $this->idsDaFila($id));
+
+                $stmt = $this->_conexao->prepare('UPDATE jogos_presencas SET contundido_em = ? WHERE id = ?');
+                $stmt->execute([date('Y-m-d H:i:s'), (int) $presenca['id']]);
+            } else {
+                $this->exige($presenca['contundido_em'] !== null, 'Este jogador não está marcado como contundido.');
+
+                $stmt = $this->_conexao->prepare('UPDATE jogos_presencas SET contundido_em = NULL WHERE id = ?');
+                $stmt->execute([(int) $presenca['id']]);
+
+                // Depois do sorteio, volta para o fim da lista de espera.
+                if ($this->temTimes($id) && !$this->jogadorNoJogo($id, (int) $idJogador)) {
+                    $stmt = $this->_conexao->prepare(
+                        'INSERT INTO jogos_fila (id_jogo, id_jogador, ordem, score)
+                         VALUES (?, ?, (SELECT COALESCE(MAX(f.ordem), 0) + 1 FROM jogos_fila f WHERE f.id_jogo = ?),
+                                 COALESCE((SELECT score FROM grupos_jogadores WHERE id_grupo = ? AND id_jogador = ?), 5.0))'
+                    );
+                    $stmt->execute([$id, (int) $idJogador, $id, (int) $jogo['id_grupo'], (int) $idJogador]);
+                }
+            }
+
+            $this->_conexao->commit();
+        } catch (\Exception $e) {
+            $this->_conexao->rollBack();
+            throw $e;
+        }
+
+        return $entrou ? $this->nomeDoJogador($entrou) : null;
+    }
+
     // ------------------------------------------------------------ auxiliares
+
+    /** Primeiro da lista de espera (linha de jogos_fila) ou null. */
+    private function primeiroDaFila($idJogo)
+    {
+        $stmt = $this->_conexao->prepare('SELECT id, id_jogador, score FROM jogos_fila WHERE id_jogo = ? ORDER BY ordem ASC, id ASC LIMIT 1');
+        $stmt->execute([(int) $idJogo]);
+
+        return $stmt->fetch() ?: null;
+    }
+
+    private function nomeDoJogador($idJogador)
+    {
+        $stmt = $this->_conexao->prepare('SELECT nome FROM jogadores WHERE id = ?');
+        $stmt->execute([(int) $idJogador]);
+
+        return (string) $stmt->fetchColumn();
+    }
+
 
     /**
      * Onde o jogador está no jogo: em um time ou na lista de espera (null se em nenhum).
