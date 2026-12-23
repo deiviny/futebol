@@ -9,6 +9,7 @@ $(function () {
     var SANFONAS = {};   // seções abertas/fechadas: {chave: true|false}
     try { SANFONAS = JSON.parse(localStorage.getItem('jogo_sanfonas') || '{}') || {}; } catch (e) { SANFONAS = {}; }
     var modoDesempate = 'par_impar'; // como decidir o empate na folha de encerrar
+    var arrasto = null;  // jogador sendo arrastado (ver "arrastar e soltar")
 
     // ---------- chamadas ----------
     function chama(acao, dados, aoConcluir) {
@@ -25,10 +26,10 @@ $(function () {
         return JSON.stringify(jogo, function (k, v) { return k === 'segundos' ? undefined : v; });
     }
     function atualizaSozinho() {
-        if (atualizando || document.hidden || !J || !J.aberto || !J.sorteado || $('.modal.show').length) { return; }
+        if (atualizando || arrasto || document.hidden || !J || !J.aberto || !J.sorteado || $('.modal.show').length) { return; }
         atualizando = true;
         api('jogo', 'atualizar', { id: JOGO_ID }, { silencioso: true }).done(function (res) {
-            if (res.jogo && !$('.modal.show').length && semTempo(res.jogo) !== semTempo(J)) { J = res.jogo; render(); }
+            if (res.jogo && !arrasto && !$('.modal.show').length && semTempo(res.jogo) !== semTempo(J)) { J = res.jogo; render(); }
         }).always(function () { atualizando = false; });
     }
     function aviso(r) { if (r && r.mensagem) { alertTop('success', r.mensagem); } }
@@ -138,8 +139,9 @@ $(function () {
     function partSorteio() {
         var h = '<div class="sec-head-lg">Sorteio</div>' +
             '<div class="card-ios"><h3>Sorteio dos times</h3><p>Marque “Chegou” para cada jogador na ordem em que chegam. ' +
-            'Os primeiros ' + (J.jogadores_por_time * 2) + ' formam os dois primeiros times, equilibrados na defesa e no ataque (o sorteio vale só para essa primeira formação). ' +
-            'Se chegar gente para 3 ou 4 times completos (até ' + (J.jogadores_por_time * 4) + '), o sorteio já equilibra todos: os dois que chegaram antes entram em quadra e os outros esperam inteiros na lista. ' +
+            'Os times saem equilibrados na defesa e no ataque (o sorteio vale só para a primeira formação). ' +
+            'Se chegarem mais de ' + (J.jogadores_por_time * 2) + ', o app pergunta se os ' + (J.jogadores_por_time * 2) + ' primeiros a chegar têm prioridade para jogar primeiro ou se o sorteio é entre todos. ' +
+            'Com gente para 3 ou 4 times completos (até ' + (J.jogadores_por_time * 4) + '), os times de fora também saem sorteados e esperam inteiros na lista. ' +
             'Cada time veste um dos coletes do grupo (' + esc(J.coletes[0].nome) + ' e ' + esc(J.coletes[1].nome) + '). ' +
             'Quem chegou depois entra na lista de espera, na ordem de chegada, e a lista manda nas próximas partidas.</p></div>' +
             '<button class="btn-ios bloco mt-2" data-act="sortear"' + (J.chegaram < 2 ? ' disabled' : '') + '>Sortear times (' + J.chegaram + ' chegaram)</button>';
@@ -217,6 +219,19 @@ $(function () {
         return h;
     }
 
+    // Alça para arrastar (segurar na alça arrasta na hora; segurar no nome arrasta depois de meio segundo).
+    var ALCA = '<span class="arrasta-alca" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="6" width="16" height="2" rx="1"/><rect x="4" y="11" width="16" height="2" rx="1"/><rect x="4" y="16" width="16" height="2" rx="1"/></svg></span>';
+    function posNaFila(idJogador) {
+        for (var i = 0; i < J.fila.length; i++) { if (J.fila[i].id_jogador === idJogador) { return i + 1; } }
+        return 0;
+    }
+    // Atributos da linha arrastável: 'fila' (muda de lugar na lista) ou 'time' (volta para a lista).
+    function attrArrasta(p, origem) {
+        var pos = origem === 'fila' ? posNaFila(p.id_jogador) : 0;
+        if (origem === 'fila' && !pos) { return ''; }
+        return ' data-arr="' + origem + '" data-id="' + p.id_jogador + '" data-nome="' + esc(p.nome) + '"' + (pos ? ' data-pos="' + pos + '"' : '');
+    }
+
     function btnMover(p, mexe) {
         return mexe ? '<button type="button" class="btn-plain" data-act="mover" data-id="' + p.id_jogador + '" data-nome="' + esc(p.nome) + '" aria-label="Opções de ' + esc(p.nome) + '">' + ICONES.mais3 + '</button>' : '';
     }
@@ -233,7 +248,7 @@ $(function () {
                 : 'Não há ninguém na lista de espera para completar.') + '</div></div>';
     }
 
-    function cardLado(t, papel, mexe) {
+    function cardLado(t, papel, mexe, daFila) {
         var h = '<div><div class="tag-papel" style="padding:0 4px 6px">' + esc(papel) + '</div>' +
             '<div class="team-card" style="--team:' + esc(t.cor) + '"><div class="team-head"><span class="team-dot"></span><b>' + esc(t.nome) + '</b>' +
             (t.colete_nome ? '<span class="chip">Colete ' + esc(t.colete_nome) + '</span>' : '') +
@@ -241,7 +256,8 @@ $(function () {
         t.jogadores.forEach(function (p) {
             var tag = p.veio_do_saiu ? '<span class="emp" title="Estava no ' + esc(p.origem || '') + '">veio do ' + esc(p.origem || 'time que saiu') + '</span>'
                 : (p.veio_do_saiu === false ? '<span class="emp cinza">de fora</span>' : '');
-            h += '<div class="row-item"><div class="row-main"><div class="row-title">' + esc(p.nome) + tag + '</div></div>' +
+            var arr = mexe ? attrArrasta(p, daFila ? 'fila' : 'time') : '';
+            h += '<div class="row-item"' + arr + '>' + (arr ? ALCA : '') + '<div class="row-main"><div class="row-title">' + esc(p.nome) + tag + '</div></div>' +
                 '<div class="row-end">' + btnMover(p, mexe) + '</div></div>';
         });
         return h + '</div>' + avisoIncompleto(t) + '</div>';
@@ -298,8 +314,8 @@ $(function () {
             return h + '<div class="banner aviso">' + ICONES.alerta + '<div>' + esc(X.erro) + '</div></div>';
         }
 
-        h += '<div class="versus">' + cardLado(X.fica, 'Fica na quadra', mexe) +
-            cardLado(X.entra, X.manual ? 'Entra (montado à mão)' : (X.revanche ? 'Revanche: entra de novo' : 'Entra com o colete de quem saiu'), mexe) + '</div>';
+        h += '<div class="versus">' + cardLado(X.fica, 'Fica na quadra', mexe, false) +
+            cardLado(X.entra, X.manual ? 'Entra (montado à mão)' : (X.revanche ? 'Revanche: entra de novo' : 'Entra com o colete de quem saiu'), mexe, !X.manual) + '</div>';
 
         if (X.manual) {
             return h + '<div class="sec-foot" style="padding-top:0">O time que entra foi montado à mão; a lista de espera continua igual para as próximas partidas. Para mudar, use “Montar times à mão”.</div>' +
@@ -325,15 +341,17 @@ $(function () {
         var h = '<div class="team-card" style="--team:' + esc(t.cor) + '"><div class="team-head"><span class="team-dot"></span><b>' + esc(t.nome) + '</b>' +
             '<span class="chip">Colete ' + esc(t.colete_nome) + '</span></div>';
         t.jogadores.forEach(function (p) {
-            h += '<div class="row-item"><div class="row-main"><div class="row-title">' + esc(p.nome) + '</div></div>' +
+            var arr = mexe ? attrArrasta(p, 'time') : '';
+            h += '<div class="row-item"' + arr + '>' + (arr ? ALCA : '') + '<div class="row-main"><div class="row-title">' + esc(p.nome) + '</div></div>' +
                 '<div class="row-end">' + btnMover(p, mexe) + '</div></div>';
         });
         return h + '</div>' + avisoIncompleto(t);
     }
 
     function linhaFila(p, mexe) {
-        return '<div class="row-item' + (p.posicao > 1 && (p.posicao - 1) % J.jogadores_por_time === 0 ? ' bloco-ini' : '') + '">' +
-            '<div class="num-chegada fila-pos">' + p.posicao + '</div>' +
+        var arr = mexe ? attrArrasta(p, 'fila') : '';
+        return '<div class="row-item' + (p.posicao > 1 && (p.posicao - 1) % J.jogadores_por_time === 0 ? ' bloco-ini' : '') + '"' + arr + '>' +
+            (arr ? ALCA : '') + '<div class="num-chegada fila-pos">' + p.posicao + '</div>' +
             '<div class="row-main"><div class="row-title">' + esc(p.nome) + '</div>' +
             (p.saiu_partida ? '<div class="row-sub">Saiu na partida ' + p.saiu_partida + '</div>' : '') + '</div>' +
             '<div class="row-end">' + btnMover(p, mexe) + '</div></div>';
@@ -384,13 +402,13 @@ $(function () {
             lista.forEach(function (p) { h += linhaFila(p, mexe); });
             h += '</div>';
         } else if (antes || !pulo) {
-            h += '<div class="inset-list"><div class="row-empty">' + (aoVivo || pulo === 0
+            h += '<div class="inset-list"><div class="row-empty"' + (mexe && !J.fila.length ? ' data-pos="1" data-vazia="1"' : '') + '>' + (aoVivo || pulo === 0
                 ? 'Ninguém esperando. Quem perder volta para a quadra (revanche).'
                 : '') + '</div></div>';
         }
         if (J.fila.length) {
             h += '<div class="sec-foot">Quem perde vai para o <b>fim</b> da lista. O próximo time sai dos <b>primeiros</b> da lista, do primeiro para o último; ' +
-                'se faltar gente, completa com quem acabou de sair. Toque em ⋯ para mudar alguém de lugar ou trocar com outro jogador.</div>';
+                'se faltar gente, completa com quem acabou de sair. Segure o jogador e arraste para mudar a ordem (ou para tirar alguém do time e devolver para a lista); o ⋯ tem as outras opções.</div>';
         }
 
 
@@ -663,9 +681,9 @@ $(function () {
                 break;
             case 'sortear':
                 if (J.sorteado) {
-                    confirmar('Sortear de novo substitui os times e a lista de espera atuais.', 'Sortear novamente', false, function () { chama('sortear', {}, function (r) { alertTop('success', r.mensagem); }); });
+                    confirmar('Sortear de novo substitui os times e a lista de espera atuais.', 'Sortear novamente', false, function () { perguntaPrioridade(null); });
                 } else {
-                    comTrava($b, chama('sortear', {}, function (r) { alertTop('success', r.mensagem); }));
+                    perguntaPrioridade($b);
                 }
                 break;
             case 'iniciar':
@@ -905,6 +923,183 @@ $(function () {
             window.scrollTo({ top: 0, behavior: 'smooth' });
         }));
     });
+
+    // ---------- sorteio: prioridade para quem chegou primeiro ----------
+    // Com mais gente do que cabe nos dois primeiros times, pergunta se os primeiros a chegar jogam primeiro.
+    function sortear(priorizar, $b) {
+        var req = chama('sortear', { priorizar: priorizar ? 1 : 0 }, aviso);
+        if ($b) { comTrava($b, req); }
+    }
+    function perguntaPrioridade($b) {
+        var vaga = J.jogadores_por_time * 2;
+        var aptos = J.confirmados.filter(function (p) { return p.chegou && !p.contundido; }).length;
+        if (aptos <= vaga) { sortear(true, $b); return; }
+        $('#sortearTexto').html('Chegaram <b>' + aptos + '</b> e os dois primeiros times têm <b>' + vaga + '</b> lugares.');
+        $('#sortearSim .row-title').text('Sim, priorizar os ' + vaga + ' primeiros');
+        $('#sortearSim .row-sub').text('Os ' + vaga + ' que chegaram primeiro formam os dois primeiros times; os outros esperam na lista.');
+        $('#sortearNao .row-title').text('Não, sortear entre todos os ' + aptos);
+        $('#sortearNao .row-sub').text('Todos entram no sorteio, sem olhar a ordem de chegada; quem começa jogando sai ao acaso.');
+        $('#modalSortear').modal('show');
+    }
+    $('#modalSortear').on('click', '[data-priorizar]', function () {
+        var priorizar = $(this).data('priorizar') === 1;
+        $('#modalSortear').one('hidden.bs.modal', function () { sortear(priorizar, null); }).modal('hide');
+    });
+
+    // ---------- arrastar e soltar (lista de espera e times) ----------
+    // Segurar a alça ≡ arrasta na hora; segurar no nome arrasta depois de meio segundo (assim a
+    // rolagem da tela continua normal). Soltar na lista de espera põe o jogador naquela posição:
+    // quem estava na lista muda de lugar; quem estava em um time sai dele e volta para a lista.
+    (function () {
+        var raiz = document.getElementById('jogoConteudo');
+        var ESPERA = 450;      // ms segurando o nome até começar a arrastar
+        var FOLGA = 10;        // px que o dedo pode mexer antes (mais que isso é rolagem)
+        var espera = null;     // {linha, x, y, timer}
+        var fantasma = null, marca = null, rolagem = 0;
+
+        function linhaDe(el) {
+            if (!el || !el.closest || el.closest('button, a, input, label, select')) { return null; }
+            var l = el.closest('[data-arr]');
+            return l && raiz.contains(l) ? l : null;
+        }
+        function ponto(e) {
+            var t = e.touches && e.touches.length ? e.touches[0] : (e.changedTouches && e.changedTouches.length ? e.changedTouches[0] : e);
+            return { x: t.clientX, y: t.clientY };
+        }
+
+        function comeca(linha, p) {
+            cancelaEspera();
+            var r = linha.getBoundingClientRect();
+            arrasto = {
+                linha: linha, id: Number(linha.getAttribute('data-id')), nome: linha.getAttribute('data-nome'),
+                origem: linha.getAttribute('data-arr'), pos: Number(linha.getAttribute('data-pos')) || 0,
+                dy: p.y - r.top, x: p.x, y: p.y, destino: 0
+            };
+            fantasma = linha.cloneNode(true);
+            fantasma.className += ' arrasta-fantasma';
+            fantasma.removeAttribute('data-arr');
+            fantasma.style.width = r.width + 'px';
+            fantasma.style.left = r.left + 'px';
+            fantasma.style.top = r.top + 'px';
+            document.body.appendChild(fantasma);
+            marca = document.createElement('div');
+            marca.className = 'arrasta-marca';
+            document.body.appendChild(marca);
+            linha.classList.add('arrastando');
+            document.body.classList.add('arrastando-algo');
+            if (navigator.vibrate) { try { navigator.vibrate(15); } catch (e) { /* sem vibração */ } }
+            move(p);
+            rolaSozinho();
+        }
+
+        function move(p) {
+            arrasto.x = p.x; arrasto.y = p.y;
+            fantasma.style.top = (p.y - arrasto.dy) + 'px';
+            procuraDestino();
+        }
+
+        // Onde vai cair: em cima ou embaixo de qual linha da lista de espera.
+        function procuraDestino() {
+            var el = document.elementFromPoint(arrasto.x, arrasto.y);
+            var alvo = el && el.closest ? el.closest('[data-pos]') : null;
+            arrasto.destino = 0;
+            marca.style.display = 'none';
+            if (!alvo || !raiz.contains(alvo) || alvo === fantasma) { return; }
+            var r = alvo.getBoundingClientRect();
+            var pos = Number(alvo.getAttribute('data-pos'));
+            var embaixo = !alvo.hasAttribute('data-vazia') && arrasto.y > r.top + r.height / 2;
+            var antesDe = embaixo ? pos + 1 : pos; // entra antes de quem está nesta posição
+            // Quem já está na lista: tirar ele do lugar antigo desloca os de baixo.
+            var final = arrasto.origem === 'fila' && antesDe > arrasto.pos ? antesDe - 1 : antesDe;
+            if (arrasto.origem === 'fila' && final === arrasto.pos) { return; }
+            arrasto.destino = final;
+            marca.style.display = 'block';
+            marca.style.left = (r.left + 8) + 'px';
+            marca.style.width = (r.width - 16) + 'px';
+            marca.style.top = ((alvo.hasAttribute('data-vazia') ? r.top + r.height / 2 : (embaixo ? r.bottom : r.top)) - 1.5) + 'px';
+        }
+
+        // Perto da borda de cima ou de baixo da tela, a página rola sozinha.
+        function rolaSozinho() {
+            if (!arrasto) { return; }
+            // As barras fixas de cima e de baixo (abas) contam como borda.
+            var cima = document.querySelector('.nav-bar'), baixo = document.querySelector('.tab-bar');
+            var topo = cima ? Math.max(0, cima.getBoundingClientRect().bottom) : 0;
+            var fundo = baixo && baixo.getClientRects().length ? Math.min(window.innerHeight, baixo.getBoundingClientRect().top) : window.innerHeight;
+            var borda = 60, v = 0;
+            if (arrasto.y < topo + borda) { v = -Math.min(18, Math.ceil((topo + borda - arrasto.y) / 4)); }
+            else if (arrasto.y > fundo - borda) { v = Math.min(18, Math.ceil((arrasto.y - (fundo - borda)) / 4)); }
+            if (v) { window.scrollBy(0, v); procuraDestino(); }
+            rolagem = requestAnimationFrame(rolaSozinho);
+        }
+
+        function termina(soltou) {
+            if (!arrasto) { return; }
+            cancelAnimationFrame(rolagem);
+            var a = arrasto;
+            arrasto = null;
+            if (fantasma) { fantasma.remove(); fantasma = null; }
+            if (marca) { marca.remove(); marca = null; }
+            a.linha.classList.remove('arrastando');
+            document.body.classList.remove('arrastando-algo');
+            if (!soltou || !a.destino) { return; }
+            if (a.origem === 'time' && J.partida_atual) { alertTop('error', 'Há uma partida em andamento. Encerre-a antes de tirar alguém do time.'); return; }
+            chama('fila_posicao', { id_jogador: a.id, posicao: a.destino }, aviso);
+        }
+
+        function cancelaEspera() {
+            if (espera) { clearTimeout(espera.timer); espera = null; }
+        }
+
+        // ----- toque (celular) -----
+        raiz.addEventListener('touchstart', function (e) {
+            if (arrasto || e.touches.length > 1) { return; }
+            var linha = linhaDe(e.target);
+            if (!linha) { return; }
+            var p = ponto(e);
+            if (e.target.closest('.arrasta-alca')) { e.preventDefault(); comeca(linha, p); return; }
+            espera = { linha: linha, x: p.x, y: p.y, x0: p.x, y0: p.y, timer: setTimeout(function () { comeca(linha, { x: espera.x, y: espera.y }); }, ESPERA) };
+        }, { passive: false });
+
+        document.addEventListener('touchmove', function (e) {
+            var p = ponto(e);
+            if (arrasto) { e.preventDefault(); move(p); return; }
+            if (espera) {
+                espera.x = p.x; espera.y = p.y;
+                if (Math.abs(p.x - espera.x0) > FOLGA || Math.abs(p.y - espera.y0) > FOLGA) { cancelaEspera(); }
+            }
+        }, { passive: false });
+
+        document.addEventListener('touchend', function (e) {
+            cancelaEspera();
+            if (arrasto) { e.preventDefault(); termina(true); }
+        }, { passive: false });
+        document.addEventListener('touchcancel', function () { cancelaEspera(); termina(false); });
+
+        // Segurar o dedo no Android abre o menu do navegador: aqui não.
+        raiz.addEventListener('contextmenu', function (e) { if (linhaDe(e.target) || arrasto) { e.preventDefault(); } });
+
+        // ----- mouse (computador): arrasta pela alça ou segurando o nome -----
+        raiz.addEventListener('mousedown', function (e) {
+            if (e.button !== 0 || arrasto) { return; }
+            var linha = linhaDe(e.target);
+            if (!linha) { return; }
+            e.preventDefault();
+            var p = ponto(e);
+            if (e.target.closest('.arrasta-alca')) { comeca(linha, p); return; }
+            espera = { linha: linha, x: p.x, y: p.y, x0: p.x, y0: p.y, timer: setTimeout(function () { comeca(linha, { x: espera.x, y: espera.y }); }, 250) };
+        });
+        document.addEventListener('mousemove', function (e) {
+            var p = ponto(e);
+            if (arrasto) { move(p); return; }
+            if (espera) {
+                espera.x = p.x; espera.y = p.y;
+                if (Math.abs(p.x - espera.x0) > 4 || Math.abs(p.y - espera.y0) > 4) { var l = espera.linha; comeca(l, p); }
+            }
+        });
+        document.addEventListener('mouseup', function () { cancelaEspera(); termina(true); });
+        document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { cancelaEspera(); termina(false); } });
+    })();
 
     // ---------- mexer nos times e na lista de espera ----------
     function opcaoMover(attrs, titulo, sub, desligado) {

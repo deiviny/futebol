@@ -507,3 +507,26 @@ a.row-item:active, .row-item.tappable:active { background: var(--fill); }
 
 /* Nome do jogador na partida ao vivo: toca para abrir as opções (ex.: contundido) */
 .elenco-btn { color: inherit; padding: 0; font: inherit; text-align: inherit; }
+
+/* ---------- arrastar e soltar (lista de espera e times) ---------- */
+[data-arr] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.arrasta-alca {
+    flex: none; display: flex; align-items: center; justify-content: center;
+    width: 36px; height: 40px; margin: -8px -6px -8px -10px; color: var(--label-3);
+    touch-action: none; cursor: grab;
+}
+.arrasta-alca svg { width: 20px; height: 20px; }
+.row-item.arrastando { opacity: .3; }
+.arrasta-fantasma {
+    position: fixed; z-index: 2000; pointer-events: none; margin: 0;
+    background: var(--bg-elev); border-radius: var(--r); box-shadow: 0 10px 30px rgba(0, 0, 0, .25);
+    transform: scale(1.03); opacity: .96;
+}
+.arrasta-fantasma::before { display: none; }
+.arrasta-marca {
+    position: fixed; z-index: 2001; height: 3px; border-radius: 2px; pointer-events: none;
+    background: var(--tint); box-shadow: 0 0 0 2px var(--tint-bg);
+}
+body.arrastando-algo, body.arrastando-algo * { cursor: grabbing !important; }
+.opcao-grande { min-height: 64px; padding-top: 12px; padding-bottom: 12px; }
+.opcao-grande .row-title { font-weight: 600; color: var(--tint); }

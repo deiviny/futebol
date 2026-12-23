@@ -46,6 +46,27 @@ $acoesNav = '<button type="button" class="nav-btn hidden" id="btnEditarJogo">Edi
     </div>
 </div>
 
+<!-- Folha: priorizar quem chegou primeiro no sorteio -->
+<div class="modal fade" id="modalSortear" tabindex="-1" role="dialog" aria-labelledby="tituloSortear" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered" role="document">
+        <div class="modal-content">
+            <div class="sheet-header">
+                <button type="button" class="btn-plain" data-dismiss="modal">Cancelar</button>
+                <h2 id="tituloSortear">Sortear times</h2>
+                <span class="btn-plain">&nbsp;</span>
+            </div>
+            <div class="sheet-body">
+                <p class="field-note" id="sortearTexto" style="margin-top:0"></p>
+                <p style="font-weight:600;margin:4px 4px 10px">Priorizar quem chegou primeiro?</p>
+                <div class="inset-list">
+                    <button type="button" class="row-item tappable opcao-grande" id="sortearSim" data-priorizar="1"><div class="row-main"><div class="row-title"></div><div class="row-sub wrap"></div></div></button>
+                    <button type="button" class="row-item tappable opcao-grande" id="sortearNao" data-priorizar="0"><div class="row-main"><div class="row-title"></div><div class="row-sub wrap"></div></div></button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
 <!-- Folha: mover jogador -->
 <div class="modal fade" id="modalMover" tabindex="-1" role="dialog" aria-labelledby="tituloMover" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered" role="document">
