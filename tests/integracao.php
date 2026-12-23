@@ -764,9 +764,18 @@ confere('gerador não recria o dia cancelado', $rec->gerar(4) === 0);
 $jogos->reativar($idOutro);
 confere('reativado volta a agendado', $jogos->detalhe($idOutro)['situacao'] === 'agendado');
 
-$idManual = $jogos->criar(['id_grupo' => $idGrupo, 'data' => date('Y-m-d', strtotime('+2 days')), 'hora' => '19:30']);
+// Dias fora da sexta (o jogo fixo do grupo já ocupa as sextas): o teste não depende do dia em que roda.
+$diaLivre = function ($dias) {
+    $t = strtotime('+' . $dias . ' days');
+    while ((int) date('N', $t) === 5) {
+        $t = strtotime('+1 day', $t);
+    }
+    return date('Y-m-d', $t);
+};
+$diaAvulso = $diaLivre(2);
+$idManual = $jogos->criar(['id_grupo' => $idGrupo, 'data' => $diaAvulso, 'hora' => '19:30']);
 confere('jogo avulso criado', $idManual > 0);
-confere('dois jogos no mesmo dia bloqueado', erro(function () use ($jogos, $idGrupo) { $jogos->criar(['id_grupo' => $idGrupo, 'data' => date('Y-m-d', strtotime('+2 days')), 'hora' => '21:00']); }) !== null);
+confere('dois jogos no mesmo dia bloqueado', erro(function () use ($jogos, $idGrupo, $diaAvulso) { $jogos->criar(['id_grupo' => $idGrupo, 'data' => $diaAvulso, 'hora' => '21:00']); }) !== null);
 confere('data inválida recusada', erro(function () use ($jogos, $idGrupo) { $jogos->criar(['id_grupo' => $idGrupo, 'data' => '2026-02-31', 'hora' => '19:30']); }) !== null);
 $jogos->excluir($idManual);
 confere('jogo avulso pode ser excluído', erro(function () use ($jogos, $idManual) { $jogos->detalhe($idManual); }) !== null);
@@ -776,7 +785,7 @@ $idsQuatro = [];
 for ($i = 0; $i < 13; $i++) {
     $idsQuatro[] = $j1->salvar(['id_grupo' => $idGrupo, 'nome' => 'Q' . $i, 'whatsapp' => '6296' . str_pad((string) (1000 + $i), 4, '0', STR_PAD_LEFT) . '00', 'score' => $i % 10]);
 }
-$idQuatro = $jogos->criar(['id_grupo' => $idGrupo, 'data' => date('Y-m-d', strtotime('+3 days')), 'hora' => '19:30', 'jogadores_por_time' => 3]);
+$idQuatro = $jogos->criar(['id_grupo' => $idGrupo, 'data' => $diaLivre(4), 'hora' => '19:30', 'jogadores_por_time' => 3]);
 foreach (array_slice($idsQuatro, 0, 10) as $q) {
     $pres->responder($idQuatro, $q, 'confirmado');
     $pres->chegada($idQuatro, $q, true);
@@ -793,6 +802,67 @@ $d3 = $jogos->detalhe($idQuatro);
 confere('13 chegaram, 3 por time: no máximo 4 times (2 em quadra, 6 na lista) e 1 sobra no fim', count($d3['times']) === 2 && count($d3['fila']) === 7 && $d3['fila'][6]['id_jogador'] === $idsQuatro[12]);
 $emQuadra = array_merge(array_column($d3['times'][0]['jogadores'], 'id_jogador'), array_column($d3['times'][1]['jogadores'], 'id_jogador'));
 confere('ninguém repetido entre quadra e lista', count(array_unique(array_merge($emQuadra, array_column($d3['fila'], 'id_jogador')))) === 13);
+
+
+echo "Prioridade para quem chegou primeiro e arrastar para a lista\n";
+$idPri = $jogos->criar(['id_grupo' => $idGrupo, 'data' => $diaLivre(6), 'hora' => '19:30', 'jogadores_por_time' => 3]);
+foreach ($idsQuatro as $q) {
+    $pres->responder($idPri, $q, 'confirmado');
+    $pres->chegada($idPri, $q, true);
+}
+$chegadaPri = array_column(array_filter($jogos->detalhe($idPri)['confirmados'], function ($c) { return $c['chegou']; }), 'id_jogador');
+$timesPri = new Times($u1);
+$emQuadraDe = function ($d) {
+    $ids = array_merge(array_column($d['times'][0]['jogadores'], 'id_jogador'), array_column($d['times'][1]['jogadores'], 'id_jogador'));
+    sort($ids);
+    return $ids;
+};
+$primeiros6 = array_slice($chegadaPri, 0, 6);
+sort($primeiros6);
+$sempre = true;
+for ($i = 0; $i < 5; $i++) {
+    $timesPri->sortear($idPri, null, true);
+    $sempre = $sempre && $emQuadraDe($jogos->detalhe($idPri)) === $primeiros6;
+}
+confere('priorizando: os 6 primeiros a chegar sempre começam jogando', $sempre);
+$dp = $jogos->detalhe($idPri);
+confere('priorizando: 13 chegaram, 6 na lista em 2 times e quem sobrou no fim', count($dp['fila']) === 7 && $dp['fila'][6]['id_jogador'] === $chegadaPri[12]);
+
+$variou = false;
+for ($i = 0; $i < 15 && !$variou; $i++) {
+    $timesPri->sortear($idPri, null, false);
+    $dp = $jogos->detalhe($idPri);
+    $todos = array_merge($emQuadraDe($dp), array_column($dp['fila'], 'id_jogador'));
+    confere('sem prioridade: ninguém repetido nem esquecido', count(array_unique($todos)) === 13 && count($todos) === 13 && count($dp['fila']) === 7);
+    $variou = $emQuadraDe($dp) !== $primeiros6;
+}
+confere('sem prioridade: quem chegou depois também pode começar jogando', $variou);
+
+// Arrastar e soltar: muda de lugar na lista e tira do time para a lista.
+$filaAntes = array_column($dp['fila'], 'id_jogador');
+confere('arrastar na lista devolve que reorganizou', $timesPri->moverParaFila($idPri, $filaAntes[5], 2) === 'fila');
+$esperado = $filaAntes;
+array_splice($esperado, 5, 1);
+array_splice($esperado, 1, 0, [$filaAntes[5]]);
+$dp = $jogos->detalhe($idPri);
+confere('arrastar o 6º para o 2º lugar da lista', array_column($dp['fila'], 'id_jogador') === $esperado && array_column($dp['fila'], 'posicao') === range(1, 7));
+$timesPri->moverParaFila($idPri, $esperado[0], 99);
+$dp = $jogos->detalhe($idPri);
+confere('soltar depois do último vai para o fim', end($dp['fila'])['id_jogador'] === $esperado[0] && count($dp['fila']) === 7);
+$doTime = $dp['times'][0]['jogadores'][1]['id_jogador'];
+confere('arrastar do time devolve que saiu do time', $timesPri->moverParaFila($idPri, $doTime, 3) === 'time');
+$dp = $jogos->detalhe($idPri);
+confere('quem saiu do time entra na lista na posição em que foi solto', $dp['fila'][2]['id_jogador'] === $doTime && count($dp['fila']) === 8 && count($dp['times'][0]['jogadores']) === 2);
+confere('não arrasta quem não está no jogo', erro(function () use ($timesPri, $idPri) { $timesPri->moverParaFila($idPri, 999999, 1); }) !== null);
+confere('outro admin não arrasta', erro(function () use ($u2, $idPri, $doTime) { (new Times($u2))->moverParaFila($idPri, $doTime, 1); }) !== null);
+$timesPri->completarTime($idPri, $dp['times'][0]['id']);
+$pPri = (new Partidas($u1))->iniciar($idPri);
+$dp = $jogos->detalhe($idPri);
+confere('com a partida rolando não tira ninguém do time arrastando', erro(function () use ($timesPri, $idPri, $dp) { $timesPri->moverParaFila($idPri, $dp['partida_atual']['a']['jogadores'][0]['id_jogador'], 1); }) !== null);
+$timesPri->moverParaFila($idPri, $dp['fila'][0]['id_jogador'], 3);
+$dp2 = $jogos->detalhe($idPri);
+confere('com a partida rolando a lista ainda se reorganiza', $dp2['fila'][2]['id_jogador'] === $dp['fila'][0]['id_jogador']);
+(new Partidas($u1))->descartar($idPri, $pPri);
 
 echo "Montar os dois times à mão entre uma partida e outra\n";
 $part3 = new Partidas($u1);

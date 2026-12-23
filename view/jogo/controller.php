@@ -70,8 +70,9 @@ try {
             break;
 
         case 'sortear':
-            (new Times($sess))->sortear($id);
-            $output['mensagem'] = 'Times sorteados';
+            $priorizar = !isset($_POST['priorizar']) || $_POST['priorizar'] !== '0';
+            (new Times($sess))->sortear($id, null, $priorizar);
+            $output['mensagem'] = $priorizar ? 'Times sorteados' : 'Times sorteados entre todos que chegaram';
             break;
 
         case 'time_adicionar':
@@ -81,6 +82,11 @@ try {
 
         case 'fila_mover':
             (new Times($sess))->moverNaFila($id, $idJogador, isset($_POST['direcao']) ? $_POST['direcao'] : '');
+            break;
+
+        case 'fila_posicao':
+            $onde = (new Times($sess))->moverParaFila($id, $idJogador, isset($_POST['posicao']) ? (int) $_POST['posicao'] : 0);
+            $output['mensagem'] = $onde === 'time' ? 'Saiu do time e voltou para a lista (' . (int) $_POST['posicao'] . 'º)' : '';
             break;
 
         case 'trocar':

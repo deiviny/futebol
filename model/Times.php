@@ -31,15 +31,19 @@ class Times extends Conect
     /**
      * Sorteia (ou sorteia de novo, substituindo o sorteio anterior).
      *
-     * Com até 3 times completos de gente, os primeiros 2 x (por time) a chegar viram dois times
-     * equilibrados e o resto espera na lista. Com 3 ou 4 times completos (ex.: 24 chegaram, 6 por
-     * time), o sorteio já equilibra 3 ou 4 times: os dois que chegaram antes (em média) entram
-     * em quadra e os outros vão para a lista, um time inteiro depois do outro, seguidos de quem
-     * chegou além disso.
+     * Com $priorizar (padrão), quem chegou primeiro joga primeiro: os primeiros 2 x (por time) a
+     * chegar viram os dois times em quadra, equilibrados entre eles. Se chegou gente para 3 ou 4
+     * times completos (ex.: 24 chegaram, 6 por time), os seguintes também são sorteados em times
+     * equilibrados, que esperam inteiros na lista, um depois do outro; quem chegou além disso vai
+     * para o fim da lista, na ordem de chegada.
+     *
+     * Sem $priorizar, o sorteio é entre todos os que chegaram: forma até 4 times equilibrados com
+     * todos eles (se sobrar gente além dos times completos, quem fica de fora do sorteio é escolhido
+     * ao acaso e vai para o fim da lista) e os dois times que entram em quadra também saem ao acaso.
      *
      * @return int quantos jogadores ficaram na lista de espera
      */
-    public function sortear($idJogo, $semente = null)
+    public function sortear($idJogo, $semente = null, $priorizar = true)
     {
         $jogo = $this->jogoDoUsuario($idJogo);
         $this->exigeJogoAberto($jogo);
@@ -73,27 +77,43 @@ class Times extends Conect
 
         $posicao = array_flip($ids); // idJogador => posição na ordem de chegada (0, 1, 2…)
         $qtdTimes = max(2, min(self::MAX_TIMES_SORTEIO, intdiv(count($ids), max(1, $porTime))));
+        $sorteio = new Sorteio();
+        $equilibra = function (array $grupo, $qtd, $semente) use ($niveis, $sorteio) {
+            $parcial = [];
+            foreach ($grupo as $id) {
+                $parcial[$id] = $niveis[$id];
+            }
 
-        // Primeira formação: os primeiros a chegar, em times equilibrados na defesa e no ataque.
-        $primeiros = array_slice($ids, 0, $porTime * $qtdTimes);
-        $parcial = [];
-        foreach ($primeiros as $id) {
-            $parcial[$id] = $niveis[$id];
-        }
-        $times = (new Sorteio())->balancear($parcial, $qtdTimes, $semente);
+            return $sorteio->balancear($parcial, $qtd, $semente);
+        };
 
-        if ($qtdTimes > 2) {
-            // Entram em quadra os dois times que chegaram antes, na média.
-            usort($times, function ($x, $y) use ($posicao) {
-                $media = function ($t) use ($posicao) {
-                    return array_sum(array_map(function ($id) use ($posicao) { return $posicao[$id]; }, $t)) / max(1, count($t));
-                };
-                return $media($x) <=> $media($y);
-            });
+        if ($priorizar || count($ids) <= $porTime * 2) {
+            // Quem chegou primeiro joga primeiro: os primeiros 2 x (por time) formam os dois times em quadra.
+            $times = $equilibra(array_slice($ids, 0, $porTime * 2), 2, $semente);
+            if ($qtdTimes > 2) {
+                // Os seguintes também já saem em times equilibrados, que esperam inteiros na lista.
+                $proximos = array_slice($ids, $porTime * 2, $porTime * ($qtdTimes - 2));
+                $times = array_merge($times, $qtdTimes - 2 >= 2
+                    ? $equilibra($proximos, $qtdTimes - 2, $semente === null ? null : $semente + 1)
+                    : [$proximos]);
+            }
+            $foraDoSorteio = array_slice($ids, $porTime * $qtdTimes);
+        } else {
+            // Sorteio entre todos: se sobrar gente além dos times completos, quem fica de fora sai ao acaso.
+            mt_srand($semente !== null ? (int) $semente : random_int(1, 2147483647));
+            $misturados = $ids;
+            for ($i = count($misturados) - 1; $i > 0; $i--) {
+                $j = mt_rand(0, $i);
+                list($misturados[$i], $misturados[$j]) = [$misturados[$j], $misturados[$i]];
+            }
+            $participam = array_slice($misturados, 0, $porTime * $qtdTimes);
+            $foraDoSorteio = array_values(array_diff($ids, $participam)); // na ordem de chegada
+            // Balancear já devolve os times em ordem aleatória: os dois primeiros entram em quadra.
+            $times = $equilibra($participam, $qtdTimes, $semente);
         }
 
         // Os times sorteados além dos dois primeiros esperam inteiros na lista, um depois
-        // do outro; depois deles, quem chegou além disso, na ordem de chegada.
+        // do outro; depois deles, quem ficou fora do sorteio, na ordem de chegada.
         $espera = [];
         foreach (array_slice($times, 2) as $time) {
             usort($time, function ($x, $y) use ($posicao) {
@@ -101,7 +121,7 @@ class Times extends Conect
             });
             $espera = array_merge($espera, $time);
         }
-        $espera = array_merge($espera, array_slice($ids, $porTime * $qtdTimes));
+        $espera = array_merge($espera, $foraDoSorteio);
         $times = array_slice($times, 0, 2);
 
         $this->_conexao->beginTransaction();
@@ -261,6 +281,53 @@ class Times extends Conect
             $this->_conexao->rollBack();
             throw $e;
         }
+    }
+
+    /**
+     * Arrastar e soltar: põe o jogador na posição $posicao (1 = primeiro) da lista de espera.
+     * Se ele já está na lista, só muda de lugar (pode com a partida rolando). Se está em um time,
+     * sai do time e entra na lista nessa posição (só entre uma partida e outra; o time fica
+     * incompleto até alguém entrar no lugar).
+     *
+     * @return string 'fila' (reorganizou a lista) ou 'time' (saiu de um time)
+     */
+    public function moverParaFila($idJogo, $idJogador, $posicao)
+    {
+        $jogo = $this->jogoDoUsuario($idJogo);
+        $this->exigeJogoAberto($jogo);
+        $id = (int) $jogo['id'];
+
+        $this->_conexao->beginTransaction();
+        try {
+            $this->travaJogo($id);
+
+            $lugar = $this->lugarDoJogador($id, $idJogador);
+            $this->exige($lugar, 'Este jogador não está em um time nem na lista de espera.');
+
+            $fila = $this->idsDaFila($id);
+            if ($lugar['onde'] === 'time') {
+                $this->exige(!$this->partidaAberta($id), 'Há uma partida em andamento. Encerre-a antes de tirar alguém da quadra.');
+
+                $stmt = $this->_conexao->prepare('DELETE FROM jogos_times_jogadores WHERE id = ?');
+                $stmt->execute([$lugar['id']]);
+
+                $stmt = $this->_conexao->prepare('INSERT INTO jogos_fila (id_jogo, id_jogador, ordem, score) VALUES (?, ?, 0, ?)');
+                $stmt->execute([$id, $lugar['id_jogador'], $lugar['score']]);
+            } else {
+                array_splice($fila, array_search((int) $idJogador, $fila, true), 1);
+            }
+
+            $novo = max(0, min(count($fila), (int) $posicao - 1));
+            array_splice($fila, $novo, 0, [(int) $idJogador]);
+            $this->gravaOrdem($id, $fila);
+
+            $this->_conexao->commit();
+        } catch (\Exception $e) {
+            $this->_conexao->rollBack();
+            throw $e;
+        }
+
+        return $lugar['onde'];
     }
 
     /**
