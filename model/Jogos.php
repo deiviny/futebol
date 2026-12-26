@@ -95,7 +95,7 @@ class Jogos extends Conect
         $idGrupo = (int) $jogo['id_grupo'];
 
         $presencas = $this->consulta(
-            'SELECT p.id_jogador, p.resposta, p.confirmado_em, p.chegada_em, p.contundido_em, j.nome, j.whatsapp, gj.score
+            'SELECT p.id_jogador, p.resposta, p.confirmado_em, p.chegada_em, p.contundido_em, j.nome, j.whatsapp, gj.score, gj.problematico, gj.problematico_motivo
              FROM jogos_presencas p
              JOIN jogadores j ON j.id = p.id_jogador
              LEFT JOIN grupos_jogadores gj ON gj.id_grupo = ? AND gj.id_jogador = p.id_jogador
@@ -115,6 +115,8 @@ class Jogos extends Conect
                 'score' => (float) $p['score'],
                 'chegou' => $p['chegada_em'] !== null,
                 'contundido' => $p['contundido_em'] !== null,
+                'problematico' => $p['problematico'] === 's',
+                'problematico_motivo' => $p['problematico'] === 's' ? $p['problematico_motivo'] : null,
                 'ordem_chegada' => null,
             ];
             if ($p['resposta'] === 'confirmado') {
@@ -128,18 +130,21 @@ class Jogos extends Conect
         }
 
         $pendentes = $this->consulta(
-            "SELECT j.id AS id_jogador, j.nome, j.whatsapp, gj.score
+            "SELECT j.id AS id_jogador, j.nome, j.whatsapp, gj.score, gj.problematico, gj.problematico_motivo
              FROM grupos_jogadores gj
              JOIN jogadores j ON j.id = gj.id_jogador
              WHERE gj.id_grupo = ? AND gj.ativo = 's'
                AND NOT EXISTS (SELECT 1 FROM jogos_presencas p WHERE p.id_jogo = ? AND p.id_jogador = j.id)
-             ORDER BY j.nome ASC",
+             ORDER BY (gj.problematico = 's'), j.nome ASC",
             [$idGrupo, $id]
         );
         foreach ($pendentes as &$p) {
             $p['id_jogador'] = (int) $p['id_jogador'];
             $p['score'] = (float) $p['score'];
+            $p['problematico'] = $p['problematico'] === 's';
+            $p['problematico_motivo'] = $p['problematico'] ? $p['problematico_motivo'] : null;
         }
+        unset($p);
 
         $times = $this->times($id, $jogo);
         $painel = (new Partidas($this->sess_usuario))->painel($jogo);

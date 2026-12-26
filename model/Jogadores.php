@@ -24,7 +24,8 @@ class Jogadores extends Conect
 
         $stmt = $this->_conexao->prepare(
             'SELECT j.id, j.nome, j.whatsapp, j.instagram, j.data_nascimento,
-                    gj.score, gj.defesa, gj.ataque, gj.ativo, gj.pendente, gj.id_convidado_por, c.nome AS convidado_por
+                    gj.score, gj.defesa, gj.ataque, gj.ativo, gj.pendente, gj.id_convidado_por, c.nome AS convidado_por,
+                    gj.problematico, gj.problematico_motivo, gj.problematico_em
              FROM grupos_jogadores gj
              JOIN jogadores j ON j.id = gj.id_jogador
              LEFT JOIN jogadores c ON c.id = gj.id_convidado_por
@@ -40,6 +41,7 @@ class Jogadores extends Conect
             $j['defesa'] = (float) $j['defesa'];
             $j['ataque'] = (float) $j['ataque'];
             $j['id_convidado_por'] = $j['id_convidado_por'] ? (int) $j['id_convidado_por'] : null;
+            $j['problematico_em_fmt'] = $j['problematico_em'] ? date('d/m/Y', strtotime($j['problematico_em'])) : null;
         }
 
         return $lista;
@@ -62,12 +64,17 @@ class Jogadores extends Conect
         $ataque = $this->decimal(isset($dados['ataque']) && $dados['ataque'] !== '' ? $dados['ataque'] : $score);
         $ativo = (isset($dados['ativo']) && $dados['ativo'] === 'n') ? 'n' : 's';
         $idConvidou = isset($dados['id_convidado_por']) ? (int) $dados['id_convidado_por'] : 0;
+        // Problemático (evitar chamar). Sem o campo (chamadas antigas), não mexe no que já está marcado.
+        $mexeProblematico = isset($dados['problematico']);
+        $problematico = $mexeProblematico && $dados['problematico'] === 's' ? 's' : 'n';
+        $motivo = trim(isset($dados['problematico_motivo']) ? (string) $dados['problematico_motivo'] : '');
 
         $this->exige($nome !== '' && mb_strlen($nome) <= 120, 'Informe o nome do jogador.');
         $this->exige($whatsapp !== null, 'WhatsApp inválido. Use DDD + número (ex.: 62 99999-8888).');
         $this->exige(mb_strlen($instagram) <= 60 && preg_match('/^[A-Za-z0-9._]*$/', $instagram), 'Instagram inválido.');
         $this->exige($defesa !== null && $defesa >= 0 && $defesa <= 10, 'O nível de defesa vai de 0 a 10.');
         $this->exige($ataque !== null && $ataque >= 0 && $ataque <= 10, 'O nível de ataque vai de 0 a 10.');
+        $this->exige(mb_strlen($motivo) <= 200, 'O motivo pode ter até 200 letras.');
         $defesa = round($defesa * 2) / 2; // passos de 0,5
         $ataque = round($ataque * 2) / 2;
         $score = round(($defesa + $ataque) / 2, 1); // média, usada no histórico dos times
@@ -115,6 +122,17 @@ class Jogadores extends Conect
                                          pendente = 'n'"
             );
             $stmt->execute([$idGrupo, $idJogador, $score, $defesa, $ataque, $idConvidou > 0 ? $idConvidou : null, $ativo]);
+
+            if ($mexeProblematico) {
+                // A data só muda quando a marcação muda; o motivo some quando desmarca.
+                $stmt = $this->_conexao->prepare(
+                    "UPDATE grupos_jogadores
+                     SET problematico_em = CASE WHEN ? = 's' THEN COALESCE(IF(problematico = 's', problematico_em, NULL), NOW()) ELSE NULL END,
+                         problematico = ?, problematico_motivo = ?
+                     WHERE id_grupo = ? AND id_jogador = ?"
+                );
+                $stmt->execute([$problematico, $problematico, $problematico === 's' && $motivo !== '' ? $motivo : null, $idGrupo, $idJogador]);
+            }
 
             $this->_conexao->commit();
         } catch (\Exception $e) {
