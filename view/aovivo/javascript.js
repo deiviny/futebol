@@ -165,6 +165,11 @@ $(function () {
                 L.jogadores.forEach(function (p) { if (souEu(p.id_jogador)) { txt = 'Você joga a primeira partida (colete ' + L.colete_nome + ')'; cor = L.cor; } });
             });
         }
+        if (!txt && J.proxima && J.proxima.ambos && !P) {
+            [J.proxima.lado_a, J.proxima.lado_b].forEach(function (L) {
+                L.jogadores.forEach(function (p) { if (souEu(p.id_jogador)) { txt = 'Você entra na próxima partida (colete ' + L.colete_nome + ')'; cor = L.cor; } });
+            });
+        }
         if (!txt && J.proxima && J.proxima.entra && !P) {
             J.proxima.entra.jogadores.forEach(function (p) { if (souEu(p.id_jogador)) { txt = 'Você entra na próxima partida (colete ' + J.proxima.entra.colete_nome + ')'; cor = J.proxima.entra.cor; } });
         }
@@ -226,7 +231,8 @@ $(function () {
         if (X.ultima) {
             var U = X.ultima;
             h += '<div class="card-ios"><div>Partida ' + U.numero + ': ' + esc(U.colete_nome_a) + ' <b>' + U.gols_a + ' × ' + U.gols_b + '</b> ' + esc(U.colete_nome_b) + '</div>' +
-                '<div class="row-sub">Saiu: ' + esc(U.saiu) + ' (colete ' + esc(U.colete_saiu) + ')</div></div>';
+                '<div class="row-sub">' + (U.saem_os_dois ? 'Saíram os dois times; o ' + esc(U.saiu_primeiro) + ' volta primeiro'
+                    : 'Saiu: ' + esc(U.saiu) + ' (colete ' + esc(U.colete_saiu) + ')') + '</div></div>';
         }
         h += '<div class="card-ios text-center"><p class="mb-0">Esperando o administrador iniciar a próxima partida.</p></div>';
         return h;
@@ -251,6 +257,11 @@ $(function () {
                 return '<div class="sec-title">Primeira partida</div>' + listaJogadores(X.lado_a, 'Colete ' + X.lado_a.colete_nome) + listaJogadores(X.lado_b, 'Colete ' + X.lado_b.colete_nome);
             }
             if (X.erro) { return '<div class="banner aviso mt-3"><div>' + esc(X.erro) + '</div></div>'; }
+            if (X.ambos) {
+                return '<div class="sec-title">Próximos times a entrar</div>' + listaJogadores(X.lado_a, 'Entra com o colete ' + X.lado_a.colete_nome) +
+                    listaJogadores(X.lado_b, 'Entra com o colete ' + X.lado_b.colete_nome) +
+                    '<div class="sec-foot">Deu empate e saíram os dois times.</div>';
+            }
             if (X.entra) {
                 return '<div class="sec-title">Próximo time a entrar</div>' + listaJogadores(X.entra, 'Entra com o colete ' + X.entra.colete_nome) +
                     (X.fica ? '<div class="sec-foot">Fica na quadra: ' + esc(X.fica.nome) + ' (colete ' + esc(X.fica.colete_nome) + ').</div>' : '');
@@ -320,12 +331,12 @@ $(function () {
         var h = '<div class="sec-title">Partidas da noite (' + J.total_partidas + ')</div>';
         J.historico.forEach(function (p) {
             h += '<div class="hist-card"><div class="hist-top"><b>Partida ' + p.numero + '</b><span>' + esc(p.hora) + ' · ' + duracao(p.segundos) + (p.lado_vencedor ? '' : ' · empate') + '</span></div>' +
-                '<div class="hist-placar">' + histLado(p.a, p.lado_vencedor === 'a', p.lado_saiu === 'a', false) +
-                '<div class="hist-nums">' + p.a.gols + ' × ' + p.b.gols + '</div>' + histLado(p.b, p.lado_vencedor === 'b', p.lado_saiu === 'b', true) + '</div>';
+                '<div class="hist-placar">' + histLado(p.a, p.lado_vencedor === 'a', p.saem_os_dois || p.lado_saiu === 'a', false) +
+                '<div class="hist-nums">' + p.a.gols + ' × ' + p.b.gols + '</div>' + histLado(p.b, p.lado_vencedor === 'b', p.saem_os_dois || p.lado_saiu === 'b', true) + '</div>';
             if (p.desempate && p.desempate.tipo === 'par_impar') {
                 var D = p.desempate;
                 h += '<div class="hist-sub">🎲 Par ou ímpar: ' + D.num_a + ' + ' + D.num_b + ' = ' + D.soma + ', deu ' + (D.resultado === 'par' ? 'par' : 'ímpar') +
-                    ' · ' + esc(p[D.lado_ganhou].colete_nome) + ' ficou</div>';
+                    (p.saem_os_dois ? ' · saíram os dois; ' + esc(p[D.lado_ganhou].colete_nome) + ' voltou primeiro' : ' · ' + esc(p[D.lado_ganhou].colete_nome) + ' ficou') + '</div>';
             }
             if (p.gols.length) { h += '<div class="hist-sub">' + p.gols.map(function (g) { return golTag(g, p); }).join('') + '</div>'; }
             h += '</div>';

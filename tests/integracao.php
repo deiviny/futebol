@@ -933,6 +933,91 @@ $ins->abrir($idGrupo, true);
 $linkNovo = $ins->novoLink($idGrupo);
 confere('link novo invalida o anterior', $linkNovo !== $link && erro(function () use ($pub, $tok) { $pub->publicoInfo($tok); }) !== null);
 
+echo "Empate: saem os dois times\n";
+$idDois = $jogos->criar(['id_grupo' => $idGrupo, 'data' => $diaLivre(8), 'hora' => '19:30', 'jogadores_por_time' => 3]);
+foreach ($idsQuatro as $q) {
+    $pres->responder($idDois, $q, 'confirmado');
+    $pres->chegada($idDois, $q, true);
+}
+$timesDois = new Times($u1);
+$timesDois->sortear($idDois, null, true);
+$pd = $part->iniciar($idDois);
+$d = $jogos->detalhe($idDois);
+$idA = $d['partida_atual']['a']['id_time'];
+$idB = $d['partida_atual']['b']['id_time'];
+$jogA = array_column($d['times'][0]['jogadores'], 'id_jogador');
+$jogB = array_column($d['times'][1]['jogadores'], 'id_jogador');
+$filaAntes = array_column($d['fila'], 'id_jogador');
+confere('com 7 na lista (dois times de 3 completos) pode sair os dois', count($filaAntes) === 7 && $d['partida_atual']['pode_sair_os_dois'] === true);
+$part->gol($idDois, $pd, $jogA[0], '');
+$part->gol($idDois, $pd, $jogB[0], '');
+
+$pdo->prepare('UPDATE jogos SET jogadores_por_time = 4 WHERE id = ?')->execute([$idDois]);
+confere('sem dois times completos de fora não oferece sair os dois', $jogos->detalhe($idDois)['partida_atual']['pode_sair_os_dois'] === false);
+confere('e recusa sair os dois', erro(function () use ($part, $idDois, $pd, $idB) { $part->encerrar($idDois, $pd, 0, '', true, $idB); }) !== null);
+$pdo->prepare('UPDATE jogos SET jogadores_por_time = 3 WHERE id = ?')->execute([$idDois]);
+
+confere('saem os dois sem decidir quem volta primeiro é recusado', erro(function () use ($part, $idDois, $pd) { $part->encerrar($idDois, $pd, 0, '', true, 0); }) !== null);
+$res = $part->encerrar($idDois, $pd, 0, '', true, $idB);
+$d = $jogos->detalhe($idDois);
+confere('saem os dois: resultado e histórico marcam os dois', $res['saem_os_dois'] === true && $d['historico'][0]['saem_os_dois'] === true
+    && $d['historico'][0]['id_time_saiu'] === $idA && $d['historico'][0]['id_time_saiu_primeiro'] === $idB && $d['historico'][0]['desempate']['tipo'] === 'manual');
+confere('saem os dois: nenhum time fica com colete', count($d['times']) === 0);
+confere('lista: quem esperava, depois quem volta primeiro (B) e por último o A', array_column($d['fila'], 'id_jogador') === array_merge($filaAntes, $jogB, $jogA));
+$pr = $d['proxima'];
+confere('próxima: entram os dois primeiros times da lista, colete 1 e 2', !empty($pr['ambos']) && $pr['ultima']['saem_os_dois'] === true
+    && array_column($pr['lado_a']['jogadores'], 'id_jogador') === array_slice($filaAntes, 0, 3) && $pr['lado_a']['colete'] === 1
+    && array_column($pr['lado_b']['jogadores'], 'id_jogador') === array_slice($filaAntes, 3, 3) && $pr['lado_b']['colete'] === 2
+    && $pr['faltam'] === 0 && $pr['da_lista'] === 6 && count($pr['fila_restante']) === 7);
+
+$part->reabrir($idDois, $pd);
+$d = $jogos->detalhe($idDois);
+$porId = [];
+foreach ($d['times'] as $t) {
+    $porId[$t['id']] = $t;
+}
+confere('reabrir: os dois times voltam com o colete e os mesmos jogadores', $d['partida_atual']['id'] === $pd && count($d['times']) === 2
+    && $porId[$idA]['colete'] === 1 && $porId[$idB]['colete'] === 2
+    && array_column($porId[$idA]['jogadores'], 'id_jogador') === $jogA && array_column($porId[$idB]['jogadores'], 'id_jogador') === $jogB);
+confere('reabrir: a lista volta a ser só quem esperava', array_column($d['fila'], 'id_jogador') === $filaAntes);
+
+$res = $part->encerrar($idDois, $pd, 0, 'a', true);
+$ds = $res['desempate'];
+$primeiroDois = $ds['lado_ganhou'] === 'a' ? $jogA : $jogB;
+$ultimoDois = $ds['lado_ganhou'] === 'a' ? $jogB : $jogA;
+$d = $jogos->detalhe($idDois);
+confere('par ou ímpar entre os dois que saem: quem ganha vai antes na lista', $ds['tipo'] === 'par_impar' && $res['saem_os_dois'] === true
+    && array_column($d['fila'], 'id_jogador') === array_merge($filaAntes, $primeiroDois, $ultimoDois));
+$filaDepois = array_column($d['fila'], 'id_jogador');
+
+$pd2 = $part->iniciar($idDois);
+$d = $jogos->detalhe($idDois);
+$pa = $d['partida_atual'];
+confere('partida seguinte: dois times novos, os dois marcados como entraram', $pa['a']['entrou'] === true && $pa['b']['entrou'] === true
+    && $pa['a']['id_time'] !== $idA && $pa['b']['id_time'] !== $idB
+    && array_column($pa['a']['jogadores'], 'id_jogador') !== [] && count($d['fila']) === 7
+    && array_column($d['fila'], 'id_jogador') === array_slice($filaDepois, 6));
+$part->descartar($idDois, $pd2);
+$d = $jogos->detalhe($idDois);
+confere('descartar: os dois times voltam para o começo da lista, na mesma ordem', array_column($d['fila'], 'id_jogador') === $filaDepois && count($d['times']) === 0 && !empty($d['proxima']['ambos']));
+
+$timesDois->montarTimeQueEntra($idDois);
+$d = $jogos->detalhe($idDois);
+confere('montar à mão depois de saírem os dois: cria os dois times vazios', count($d['times']) === 2 && !empty($d['proxima']['erro']));
+$timesDois->moverParaTime($idDois, $filaDepois[12], $d['times'][0]['id']);
+$timesDois->moverParaTime($idDois, $filaDepois[11], $d['times'][1]['id']);
+$d = $jogos->detalhe($idDois);
+confere('com os dois montados à mão, entram como estão', !empty($d['proxima']['ambos']) && $d['proxima']['lado_a']['manual'] === true && $d['proxima']['lado_b']['manual'] === true && $d['proxima']['da_lista'] === 0);
+$timesDois->desfazerTimeQueEntra($idDois);
+$d = $jogos->detalhe($idDois);
+confere('desfazer: os dois times montados se desfazem e voltam a sair da lista', count($d['times']) === 0 && !empty($d['proxima']['ambos']) && count($d['fila']) === 13 && $d['proxima']['da_lista'] === 6);
+
+$pd3 = $part->iniciar($idDois);
+$d = $jogos->detalhe($idDois);
+$part->gol($idDois, $pd3, $d['partida_atual']['a']['jogadores'][0]['id_jogador'], '');
+$res = $part->encerrar($idDois, $pd3, 0, '', true, $d['partida_atual']['a']['id_time']);
+confere('com vencedor, pedir para sair os dois é ignorado: sai só quem perdeu', $res['saem_os_dois'] === false && $res['empate'] === false && count($jogos->detalhe($idDois)['times']) === 1);
+
 echo "Meus dados\n";
 $perfil = new Perfil($u1);
 $meus = $perfil->dados();
