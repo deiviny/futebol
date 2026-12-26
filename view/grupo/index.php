@@ -35,6 +35,7 @@ $voltarTexto = 'Grupos';
 
 <!-- Ranking -->
 <section data-painel="ranking" class="hidden">
+    <a class="btn-ios sec bloco mb-3" href="?tela=periodo&id=<?= (int) $idGrupo ?>"><?= icone('calendario') ?> Relatório por período (presença, faltas e cobrança)</a>
     <div class="segmented mb-2" id="segPeriodo" role="tablist" aria-label="Período">
         <button type="button" class="ativo" data-valor="tudo">Sempre</button>
         <button type="button" data-valor="ano">Este ano</button>
@@ -191,6 +192,15 @@ $voltarTexto = 'Grupos';
                         <input id="pAtaque" name="ataque" type="range" min="0" max="10" step="0.5" value="5"><span class="range-valor" id="pAtaqueValor">5,0</span></div>
                 </div>
                 <div class="field-note">O sorteio equilibra a defesa e o ataque dos times. Pode mudar quando quiser.</div>
+
+                <div class="sec-title">Evitar chamar (só os admins veem)</div>
+                <div class="inset-list">
+                    <div class="field-row"><label for="pProblematico" class="flex-fill">Jogador problemático</label>
+                        <label class="ios-switch"><input type="checkbox" id="pProblematico"><span></span></label></div>
+                    <div class="field-row hidden" id="blocoMotivo"><label for="pMotivo">Motivo</label>
+                        <input id="pMotivo" name="problematico_motivo" type="text" maxlength="200" placeholder="Ex.: briga, não paga, falta sem avisar"></div>
+                </div>
+                <div class="field-note">Fica marcado em vermelho na lista de jogadores e na tela do jogo, fora do “Sem resposta” comum, para ninguém chamar sem querer. Ele não fica sabendo.</div>
 
                 <div class="inset-list mt-3" id="blocoAtivo">
                     <div class="field-row"><label for="pAtivo" class="flex-fill">Ativo no grupo</label>

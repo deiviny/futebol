@@ -372,14 +372,17 @@ $(function () {
             $('#jogadoresLista').html(h + '<div class="empty"><h3>Nenhum jogador</h3><p>Adicione os jogadores com WhatsApp e o nível de defesa e de ataque de cada um, ou mande o link de inscrição (em Ajustes) no grupo do WhatsApp.</p></div>');
             return;
         }
-        h += '<div class="sec-title">' + ativos + ' ativo' + (ativos === 1 ? '' : 's') + ' · ' + membros.length + ' no total</div><div class="inset-list">';
+        var problematicos = membros.filter(function (j) { return j.problematico === 's'; }).length;
+        h += '<div class="sec-title">' + ativos + ' ativo' + (ativos === 1 ? '' : 's') + ' · ' + membros.length + ' no total' + (problematicos ? ' · ' + problematicos + ' problemático' + (problematicos === 1 ? '' : 's') : '') + '</div><div class="inset-list">';
         membros.forEach(function (j) {
             var partes = [formataTelefone(j.whatsapp)];
             if (j.instagram) { partes.push('@' + j.instagram); }
             if (j.convidado_por) { partes.push('convidado por ' + j.convidado_por); }
+            var prob = j.problematico === 's';
             h += '<div class="row-item tappable" data-jogador="' + j.id + '" style="' + (j.ativo === 'n' ? 'opacity:.55' : '') + '">' +
-                '<div class="row-main"><div class="row-title">' + esc(j.nome) + '</div><div class="row-sub wrap">' + esc(partes.join(' · ')) + '</div></div>' +
-                '<div class="row-end">' + (j.ativo === 'n' ? '<span class="chip">Inativo</span>' : '') + '<span class="score" title="Defesa">D ' + j.defesa.toFixed(1).replace('.', ',') + '</span> <span class="score" title="Ataque">A ' + j.ataque.toFixed(1).replace('.', ',') + '</span>' + ICONES.seta + '</div></div>';
+                '<div class="row-main"><div class="row-title">' + esc(j.nome) + '</div><div class="row-sub wrap">' + esc(partes.join(' · ')) + '</div>' +
+                (prob ? '<div class="row-sub wrap" style="color:var(--red)">Evitar chamar' + (j.problematico_motivo ? ': ' + esc(j.problematico_motivo) : '') + (j.problematico_em_fmt ? ' · desde ' + esc(j.problematico_em_fmt) : '') + '</div>' : '') + '</div>' +
+                '<div class="row-end">' + (prob ? '<span class="chip vermelho">Problemático</span>' : '') + (j.ativo === 'n' ? '<span class="chip">Inativo</span>' : '') + '<span class="score" title="Defesa">D ' + j.defesa.toFixed(1).replace('.', ',') + '</span> <span class="score" title="Ataque">A ' + j.ataque.toFixed(1).replace('.', ',') + '</span>' + ICONES.seta + '</div></div>';
         });
         $('#jogadoresLista').html(h + '</div>');
     }
@@ -402,6 +405,8 @@ $(function () {
         $('#pAtaqueValor').text(Number($('#pAtaque').val()).toFixed(1).replace('.', ','));
     }
     $('#pDefesa, #pAtaque').on('input', mostraScore);
+    function alternaMotivo() { $('#blocoMotivo').toggleClass('hidden', !$('#pProblematico').is(':checked')); }
+    $('#pProblematico').on('change', alternaMotivo);
 
     function abrirJogador(j) {
         $('#tituloJogador').text(j ? 'Editar jogador' : 'Novo jogador');
@@ -413,6 +418,9 @@ $(function () {
         $('#pDefesa').val(j ? j.defesa : 5);
         $('#pAtaque').val(j ? j.ataque : 5);
         $('#pAtivo').prop('checked', j ? j.ativo === 's' : true);
+        $('#pProblematico').prop('checked', !!(j && j.problematico === 's'));
+        $('#pMotivo').val(j && j.problematico_motivo ? j.problematico_motivo : '');
+        alternaMotivo();
         $('#blocoAtivo').toggleClass('hidden', !j);
         $('#btnRemoverJogador').toggleClass('hidden', !j);
         preencheConvidou(j ? j.id_convidado_por : null, j ? j.id : 0);
@@ -444,6 +452,7 @@ $(function () {
         var dados = Object.fromEntries(new FormData(this));
         dados.id_grupo = GRUPO_ID;
         dados.ativo = $('#pAtivo').is(':checked') ? 's' : 'n';
+        dados.problematico = $('#pProblematico').is(':checked') ? 's' : 'n';
         comTrava($('#formJogador button[type=submit]'), api('grupo', 'jogador_salvar', dados, { silencioso: true }))
             .done(function (res) {
                 $('#modalJogador').modal('hide');

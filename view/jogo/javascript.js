@@ -548,6 +548,14 @@ $(function () {
             '<div class="sec-foot">O valor dos goleiros entra junto com a quadra na divisão do fechamento.</div>';
     }
 
+    // Jogador marcado como problemático pelos admins (aba Jogadores): só os admins veem.
+    function chipProb(p) {
+        return p.problematico ? ' <span class="chip vermelho" title="' + esc(p.problematico_motivo || 'Marcado pelos admins') + '">Problemático</span>' : '';
+    }
+    function subProb(p) {
+        return p.problematico ? '<div class="row-sub wrap" style="color:var(--red)">Evitar chamar' + (p.problematico_motivo ? ': ' + esc(p.problematico_motivo) : '') + '</div>' : '';
+    }
+
     function partListas() {
         var h = '';
         h += '<div class="btn-row mt-3"><button class="btn-ios sec" data-act="copiar-lista">Copiar lista</button>' +
@@ -555,7 +563,12 @@ $(function () {
         h += '<div class="stat-row mt-3">' +
             '<div class="stat"><b>' + J.confirmados.length + '</b><small>Confirmados</small></div>' +
             '<div class="stat"><b>' + J.chegaram + '</b><small>Chegaram</small></div>' +
-            '<div class="stat"><b>' + J.pendentes.length + '</b><small>Sem resposta</small></div></div>';
+            '<div class="stat"><b>' + J.pendentes.filter(function (p) { return !p.problematico; }).length + '</b><small>Sem resposta</small></div></div>';
+        var probConf = J.confirmados.filter(function (p) { return p.problematico; });
+        if (probConf.length) {
+            h += '<div class="banner aviso mt-2"><div>' + (probConf.length === 1 ? 'Confirmou um jogador marcado como problemático: ' : 'Confirmaram jogadores marcados como problemáticos: ') +
+                '<b>' + probConf.map(function (p) { return esc(p.nome); }).join(', ') + '</b>. Se não for para jogar, tire da lista.</div></div>';
+        }
 
         // Confirmados
         h += '<div class="sec-title">Confirmados' + (J.confirmados.length ? '<button class="acao" data-act="todos-chegaram">Todos chegaram</button>' : '') + '</div>';
@@ -564,7 +577,7 @@ $(function () {
             J.confirmados.forEach(function (p) {
                 h += '<div class="row-item">' +
                     '<div class="num-chegada' + (p.chegou ? '' : ' vazio') + '">' + (p.chegou ? p.ordem_chegada : '–') + '</div>' +
-                    '<div class="row-main"><div class="row-title">' + esc(p.nome) + '</div></div>' +
+                    '<div class="row-main"><div class="row-title">' + esc(p.nome) + chipProb(p) + '</div>' + subProb(p) + '</div>' +
                     '<div class="row-end">' +
                     '<button class="btn-ios peq ' + (p.chegou ? 'verde' : 'sec') + '" data-act="chegada" data-id="' + p.id_jogador + '" data-chegou="' + (p.chegou ? 0 : 1) + '" aria-pressed="' + p.chegou + '">' +
                     (p.chegou ? 'Chegou ✓' : 'Chegou') + '</button>' +
@@ -577,14 +590,22 @@ $(function () {
         }
 
         // Pendentes (podem chegar sem confirmar)
-        if (J.pendentes.length) {
+        var linhaPendente = function (p) {
+            return '<div class="row-item"><div class="row-main"><div class="row-title">' + esc(p.nome) + chipProb(p) + '</div>' + subProb(p) + '</div>' +
+                '<div class="row-end"><button class="btn-ios peq sec" data-act="resp" data-resp="confirmado" data-id="' + p.id_jogador + '">Vai</button>' +
+                '<button class="btn-ios peq cinza" data-act="resp" data-resp="recusado" data-id="' + p.id_jogador + '">Não vai</button></div></div>';
+        };
+        var semResp = J.pendentes.filter(function (p) { return !p.problematico; });
+        var evitar = J.pendentes.filter(function (p) { return p.problematico; });
+        if (semResp.length) {
             h += '<div class="sec-title">Sem resposta</div><div class="inset-list">';
-            J.pendentes.forEach(function (p) {
-                h += '<div class="row-item"><div class="row-main"><div class="row-title">' + esc(p.nome) + '</div></div>' +
-                    '<div class="row-end"><button class="btn-ios peq sec" data-act="resp" data-resp="confirmado" data-id="' + p.id_jogador + '">Vai</button>' +
-                    '<button class="btn-ios peq cinza" data-act="resp" data-resp="recusado" data-id="' + p.id_jogador + '">Não vai</button></div></div>';
-            });
+            semResp.forEach(function (p) { h += linhaPendente(p); });
             h += '</div><div class="sec-foot">Quem chegar sem ter confirmado: toque em “Vai” e depois em “Chegou”.</div>';
+        }
+        if (evitar.length) {
+            h += '<div class="sec-title">Evitar chamar (' + evitar.length + ')</div><div class="inset-list">';
+            evitar.forEach(function (p) { h += linhaPendente(p); });
+            h += '</div><div class="sec-foot">Marcados como problemáticos na aba Jogadores do grupo. Só os admins veem esta lista.</div>';
         }
 
         h += cardGoleiros();
@@ -593,7 +614,7 @@ $(function () {
         if (J.recusados.length) {
             h += '<div class="sec-title">Não vão</div><div class="inset-list">';
             J.recusados.forEach(function (p) {
-                h += '<div class="row-item"><div class="row-main"><div class="row-title" style="opacity:.6">' + esc(p.nome) + '</div></div>' +
+                h += '<div class="row-item"><div class="row-main"><div class="row-title"><span style="opacity:.6">' + esc(p.nome) + '</span>' + chipProb(p) + '</div></div>' +
                     '<div class="row-end"><button class="btn-ios peq cinza" data-act="resp" data-resp="confirmado" data-id="' + p.id_jogador + '">Vai jogar</button></div></div>';
             });
             h += '</div>';

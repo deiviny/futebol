@@ -23,6 +23,7 @@ use Model\Partidas;
 use Model\Presencas;
 use Model\PixPayload;
 use Model\Recorrentes;
+use Model\Relatorios;
 use Model\Sorteio;
 use Model\Times;
 
@@ -945,6 +946,60 @@ confere('salva nome e WhatsApp novos', $sessao['nome'] === 'Admin Um Novo' && $p
 confere('senha atual errada recusada', erro(function () use ($perfil) { $perfil->trocarSenha(['senha_atual' => 'errada', 'senha_nova' => 'novaSenha123']); }) !== null);
 $perfil->trocarSenha(['senha_atual' => 'senha1234', 'senha_nova' => 'novaSenha123']);
 confere('entra com a senha nova', $login->autenticar(['email' => 'um@teste.com', 'senha' => 'novaSenha123'])['id'] === $u1['id']);
+
+echo "Jogador problemático\n";
+$listaJ = $j1->listing($idGrupo);
+$alvo = $listaJ[0];
+$baseJ = ['id_grupo' => $idGrupo, 'id' => $alvo['id'], 'nome' => $alvo['nome'], 'whatsapp' => $alvo['whatsapp'], 'defesa' => $alvo['defesa'], 'ataque' => $alvo['ataque']];
+confere('começa sem marcação', $alvo['problematico'] === 'n');
+$j1->salvar($baseJ + ['problematico' => 's', 'problematico_motivo' => 'Briga em quadra']);
+$alvo = array_values(array_filter($j1->listing($idGrupo), function ($j) use ($alvo) { return $j['id'] === $alvo['id']; }))[0];
+confere('marca como problemático com motivo e data', $alvo['problematico'] === 's' && $alvo['problematico_motivo'] === 'Briga em quadra' && $alvo['problematico_em'] !== null);
+$j1->salvar($baseJ);
+$alvo2 = array_values(array_filter($j1->listing($idGrupo), function ($j) use ($alvo) { return $j['id'] === $alvo['id']; }))[0];
+confere('salvar sem o campo não desmarca', $alvo2['problematico'] === 's' && $alvo2['problematico_em'] === $alvo['problematico_em']);
+confere('motivo longo recusado', erro(function () use ($j1, $baseJ) { $j1->salvar($baseJ + ['problematico' => 's', 'problematico_motivo' => str_repeat('x', 201)]); }) !== null);
+$det = $jogos->detalhe($idJogo);
+$naTela = array_values(array_filter(array_merge($det['confirmados'], $det['recusados'], $det['pendentes']), function ($p) use ($alvo) { return $p['id_jogador'] === $alvo['id']; }));
+confere('tela do jogo mostra a marcação', !$naTela || ($naTela[0]['problematico'] === true && $naTela[0]['problematico_motivo'] === 'Briga em quadra'));
+
+echo "Relatório por período\n";
+$rel = new Relatorios($u1);
+$dataJogo = substr($det['data_hora'], 0, 10);
+$r = $rel->periodo($idGrupo, date('Y-m-d', strtotime($dataJogo . ' -400 days')), date('Y-m-d', strtotime($dataJogo . ' +400 days')));
+$jogoRel = array_values(array_filter($r['jogos'], function ($g) use ($idJogo) { return $g['id'] === (int) $idJogo; }))[0];
+$f = $det['fechamento'];
+confere('jogo fechado conta como realizado', $jogoRel['estado'] === 'realizado' && $r['totais']['jogos'] >= 1);
+confere('cobrança do jogo bate com o fechamento', $jogoRel['cobrados'] === $f['total'] && $jogoRel['pagos'] === $f['pagos']);
+confere('presentes incluem todos os cobrados', $jogoRel['presentes'] >= $f['total']);
+$pago = 0.0; $aberto = 0.0;
+foreach ($f['pagamentos'] as $pgx) { if ($pgx['pago']) { $pago += $pgx['valor']; } else { $aberto += $pgx['valor']; } }
+confere('totais de recebido e em aberto', abs($r['totais']['recebido'] - $pago) < 0.01 && abs($r['totais']['em_aberto'] - $aberto) < 0.01);
+$alvoRel = array_values(array_filter($r['jogadores'], function ($p) use ($alvo) { return $p['id_jogador'] === $alvo['id']; }));
+confere('relatório marca o problemático', $alvoRel && $alvoRel[0]['problematico'] === true);
+confere('relatório não mostra nível', !isset($r['jogadores'][0]['defesa']) && !isset($r['jogadores'][0]['ataque']) && !isset($r['jogadores'][0]['score']));
+confere('outro admin não vê', erro(function () use ($u2, $idGrupo) { (new Relatorios($u2))->periodo($idGrupo, '2026-01-01', '2026-12-31'); }) !== null);
+confere('datas invertidas recusadas', erro(function () use ($rel, $idGrupo) { $rel->periodo($idGrupo, '2026-12-31', '2026-01-01'); }) !== null);
+confere('data inválida recusada', erro(function () use ($rel, $idGrupo) { $rel->periodo($idGrupo, '2026-02-30', '2026-03-01'); }) !== null);
+
+// Jogo novo: um chega, outro confirma e não vai, outro avisa que não vai.
+$dNovo = date('Y-m-d', strtotime($dataJogo . ' +200 days'));
+$idNovo = $jogos->criar(['id_grupo' => $idGrupo, 'data' => $dNovo, 'hora' => '20:00']);
+$ativosJ = array_values(array_filter($j1->listing($idGrupo), function ($j) { return $j['ativo'] === 's' && $j['pendente'] === 'n'; }));
+$pres->chegada($idNovo, $ativosJ[0]['id'], true);
+$pres->responder($idNovo, $ativosJ[1]['id'], 'confirmado');
+$pres->responder($idNovo, $ativosJ[2]['id'], 'recusado');
+$r2 = $rel->periodo($idGrupo, $dNovo, $dNovo);
+$porId = [];
+foreach ($r2['jogadores'] as $p) { $porId[$p['id_jogador']] = $p; }
+confere('jogo com chegada conta como realizado', $r2['totais']['jogos'] === 1 && $r2['jogos'][0]['presentes'] === 1);
+confere('quem chegou tem 100% de presença', $porId[$ativosJ[0]['id']]['foi'] === 1 && $porId[$ativosJ[0]['id']]['presenca'] === 100);
+confere('confirmou e não foi conta falta', $porId[$ativosJ[1]['id']]['faltou'] === 1 && $porId[$ativosJ[1]['id']]['foi'] === 0);
+confere('avisou que não ia não conta falta', $porId[$ativosJ[2]['id']]['recusou'] === 1 && $porId[$ativosJ[2]['id']]['faltou'] === 0);
+confere('jogo lista quem faltou', $r2['jogos'][0]['faltaram'] === [$ativosJ[1]['nome']]);
+$jogos->cancelar($idNovo);
+$pres2 = $rel->periodo($idGrupo, $dNovo, $dNovo);
+confere('jogo sem jogo não conta presença', $pres2['totais']['jogos'] === 0 && $pres2['totais']['cancelados'] === 1);
 
 echo "Grupo excluído\n";
 $g1->excluir($idGrupo);

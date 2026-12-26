@@ -11,7 +11,7 @@ $abas = [
     'arenas' => ['Arenas', 'pin'],
 ];
 // "grupo", "jogo" e "relatorio" pertencem à aba Grupos.
-$abaAtiva = in_array($tela, ['grupo', 'jogo', 'relatorio'], true) ? 'grupos' : $tela;
+$abaAtiva = in_array($tela, ['grupo', 'jogo', 'relatorio', 'periodo'], true) ? 'grupos' : $tela;
 
 $versao = function ($arquivo) {
     $f = __DIR__ . '/../' . $arquivo;
