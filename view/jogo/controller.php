@@ -163,11 +163,17 @@ try {
                 $id,
                 $idPartida,
                 isset($_POST['id_time_saiu']) ? (int) $_POST['id_time_saiu'] : 0,
-                isset($_POST['lado_par']) ? (string) $_POST['lado_par'] : ''
+                isset($_POST['lado_par']) ? (string) $_POST['lado_par'] : '',
+                !empty($_POST['saem_os_dois']) && $_POST['saem_os_dois'] !== '0',
+                isset($_POST['id_time_primeiro']) ? (int) $_POST['id_time_primeiro'] : 0
             );
             $output['resultado'] = $res;
             $d = $res['desempate'];
-            if ($d && $d['tipo'] === 'par_impar') {
+            if ($res['saem_os_dois']) {
+                $output['mensagem'] = ($d && $d['tipo'] === 'par_impar'
+                    ? 'Par ou ímpar: ' . $d['num_a'] . ' + ' . $d['num_b'] . ' = ' . $d['soma'] . ' (' . ($d['resultado'] === 'par' ? 'par' : 'ímpar') . '). '
+                    : '') . 'Saíram os dois; o ' . $res['fica'] . ' volta primeiro';
+            } elseif ($d && $d['tipo'] === 'par_impar') {
                 $output['mensagem'] = 'Par ou ímpar: ' . $d['num_a'] . ' + ' . $d['num_b'] . ' = ' . $d['soma']
                     . ' (' . ($d['resultado'] === 'par' ? 'par' : 'ímpar') . '). Colete ' . $res['colete_fica'] . ' fica na quadra';
             } else {

@@ -10,6 +10,9 @@ namespace Model;
  *  - Quem ganha fica na quadra, com o mesmo colete. Quem perde sai e seus
  *    jogadores vão para o FIM da lista, na ordem em que estavam.
  *  - Empate: par ou ímpar (o app sorteia os números; quem ganha fica) ou escolha manual.
+ *    Com dois times completos esperando na lista, podem sair os DOIS times: eles vão para
+ *    o fim da lista e quem ganha o par ou ímpar vai antes do outro (entra primeiro). Na
+ *    partida seguinte entram os dois primeiros blocos da lista, com os coletes 1 e 2.
  *  - O time que entra é formado pelos primeiros da lista, do primeiro para o último:
  *    quem estava de fora vem antes de quem acabou de sair. Se a lista não tiver gente
  *    suficiente, o time se completa com os primeiros de quem acabou de sair.
@@ -53,6 +56,7 @@ class Partidas extends Conect
             $this->exige(empty($plano['erro']), isset($plano['erro']) ? $plano['erro'] : '');
 
             $entrou = null;
+            $entrou2 = null;
             $origemId = null;
             $origemNome = null;
             $vieramDoSaiu = [];
@@ -62,6 +66,17 @@ class Partidas extends Conect
                 $idB = (int) $plano['lado_b']['id'];
                 $this->defineColete($idA, 1, $jogo);
                 $this->defineColete($idB, 2, $jogo);
+            } elseif (!empty($plano['ambos'])) {
+                // Saíram os dois no empate: entram dois times, com os coletes 1 e 2.
+                $ids = [];
+                foreach ([1 => 'lado_a', 2 => 'lado_b'] as $numeroColete => $chave) {
+                    $t = $plano[$chave];
+                    $ids[$numeroColete] = empty($t['manual'])
+                        ? $this->formaTimeQueEntra($jogo, $t, $numeroColete)
+                        : (int) $t['id']; // montado à mão: já existe e já veste o colete
+                }
+                $idA = $entrou = $ids[1];
+                $idB = $entrou2 = $ids[2];
             } else {
                 $entra = $plano['entra'];
                 $numeroColete = (int) $plano['colete_entra'];
@@ -94,13 +109,13 @@ class Partidas extends Conect
             $stmt = $this->_conexao->prepare(
                 'INSERT INTO jogos_partidas
                     (id_jogo, numero, id_time_a, id_time_b, nome_a, nome_b, colete_a, colete_b,
-                     colete_nome_a, colete_nome_b, cor_a, cor_b, iniciada_em, id_time_entrou)
-                 VALUES (?, ?, ?, ?, ?, ?, 1, 2, ?, ?, ?, ?, ?, ?)'
+                     colete_nome_a, colete_nome_b, cor_a, cor_b, iniciada_em, id_time_entrou, id_time_entrou_2)
+                 VALUES (?, ?, ?, ?, ?, ?, 1, 2, ?, ?, ?, ?, ?, ?, ?)'
             );
             $stmt->execute([
                 $id, $numero, (int) $a['id'], (int) $b['id'], $a['nome'], $b['nome'],
                 $jogo['colete1_nome'], $jogo['colete2_nome'], $jogo['colete1_cor'], $jogo['colete2_cor'],
-                date('Y-m-d H:i:s'), $entrou,
+                date('Y-m-d H:i:s'), $entrou, $entrou2,
             ]);
             $idPartida = (int) $this->_conexao->lastInsertId();
 
@@ -239,9 +254,12 @@ class Partidas extends Conect
      *    Quem ganha fica, quem perde sai;
      *  - ou $idTimeSaiu: o administrador escolhe o time que sai.
      *
+     * $saemOsDois (só no empate, com dois times completos na lista): saem os dois times. O par
+     * ou ímpar (ou $idTimePrimeiro, na escolha manual) decide quem vai para a lista primeiro.
+     *
      * @return array resultado (placar, empate, desempate e quem saiu/fica) para a mensagem da tela
      */
-    public function encerrar($idJogo, $idPartida, $idTimeSaiu = 0, $ladoPar = '')
+    public function encerrar($idJogo, $idPartida, $idTimeSaiu = 0, $ladoPar = '', $saemOsDois = false, $idTimePrimeiro = 0)
     {
         $jogo = $this->jogoDoUsuario($idJogo);
         $this->exigeJogoAberto($jogo);
@@ -263,7 +281,32 @@ class Partidas extends Conect
             $golsB = (int) $placar['b'];
 
             $desempate = [null, null, null, null]; // tipo, lado do par, número a, número b
-            if ($golsA > $golsB) {
+            $primeiro = null; // saíram os dois: quem foi para a lista antes do outro
+            $saemOsDois = $saemOsDois && $golsA === $golsB;
+            if ($saemOsDois) {
+                $porTime = max(1, (int) $jogo['jogadores_por_time']);
+                $this->exige(
+                    count($this->filaDoJogo($id)) >= 2 * $porTime,
+                    'Para saírem os dois times é preciso ter dois times completos esperando na lista (' . (2 * $porTime) . ' jogadores).'
+                );
+                if (in_array($ladoPar, ['a', 'b'], true)) {
+                    $numA = random_int(0, 5);
+                    $numB = random_int(0, 5);
+                    $ganhou = (($numA + $numB) % 2 === 0) ? $ladoPar : ($ladoPar === 'a' ? 'b' : 'a');
+                    $desempate = ['par_impar', $ladoPar, $numA, $numB];
+                } else {
+                    $idTimePrimeiro = (int) $idTimePrimeiro;
+                    $this->exige(
+                        $idTimePrimeiro === (int) $partida['id_time_a'] || $idTimePrimeiro === (int) $partida['id_time_b'],
+                        'Escolha o par ou ímpar, ou qual time volta primeiro.'
+                    );
+                    $ganhou = $idTimePrimeiro === (int) $partida['id_time_a'] ? 'a' : 'b';
+                    $desempate = ['manual', null, null, null];
+                }
+                $vencedor = null;
+                $primeiro = (int) $partida['id_time_' . $ganhou];
+                $saiu = (int) $partida['id_time_' . ($ganhou === 'a' ? 'b' : 'a')];
+            } elseif ($golsA > $golsB) {
                 $vencedor = 'a';
                 $saiu = (int) $partida['id_time_b'];
             } elseif ($golsB > $golsA) {
@@ -290,14 +333,18 @@ class Partidas extends Conect
             $stmt = $this->_conexao->prepare(
                 "UPDATE jogos_partidas SET situacao = 'finalizada', finalizada_em = ?, gols_a = ?, gols_b = ?,
                         lado_vencedor = ?, id_time_saiu = ?, desempate = ?, desempate_lado_par = ?,
-                        desempate_num_a = ?, desempate_num_b = ? WHERE id = ?"
+                        desempate_num_a = ?, desempate_num_b = ?, id_time_saiu_primeiro = ? WHERE id = ?"
             );
             $stmt->execute([
                 date('Y-m-d H:i:s'), $golsA, $golsB, $vencedor, $saiu,
-                $desempate[0], $desempate[1], $desempate[2], $desempate[3], (int) $partida['id'],
+                $desempate[0], $desempate[1], $desempate[2], $desempate[3], $primeiro, (int) $partida['id'],
             ]);
 
             // Quem saiu perde o colete e os jogadores vão para o fim da lista, na ordem em que estavam.
+            // Saindo os dois, quem ganhou o par ou ímpar vai para a lista antes do outro.
+            if ($primeiro) {
+                $this->mandaParaFila($id, $primeiro, (int) $partida['id']);
+            }
             $this->mandaParaFila($id, $saiu, (int) $partida['id']);
 
             $this->_conexao->commit();
@@ -310,6 +357,7 @@ class Partidas extends Conect
                 'gols_a' => $golsA,
                 'gols_b' => $golsB,
                 'empate' => $vencedor === null,
+                'saem_os_dois' => (bool) $primeiro,
                 'desempate' => $this->descreveDesempate($partida),
                 'saiu' => $partida['nome_' . $ladoSaiu],
                 'colete_saiu' => $partida['colete_nome_' . $ladoSaiu],
@@ -344,37 +392,49 @@ class Partidas extends Conect
             $this->exige(!$stmt->fetch(), 'Já existe uma partida depois desta. Só a última pode ser reaberta.');
 
             // O time que saiu volta para a quadra, com os mesmos jogadores, na mesma ordem e com o colete que tinha.
+            // Se saíram os dois, os dois voltam.
             $saiu = (int) $partida['id_time_saiu'];
-            $ladoSaiu = $saiu === (int) $partida['id_time_a'] ? 'a' : 'b';
+            $voltam = $partida['id_time_saiu_primeiro'] ? [(int) $partida['id_time_saiu_primeiro'], $saiu] : [$saiu];
 
-            // Se o próximo time já tinha sido montado à mão com esse colete, ele se desfaz: os jogadores voltam para o começo da lista.
-            $stmt = $this->_conexao->prepare('SELECT id FROM jogos_times WHERE id_jogo = ? AND colete = ? AND id <> ?');
-            $stmt->execute([$id, (int) $partida['colete_' . $ladoSaiu], $saiu]);
-            foreach ($stmt->fetchAll(\PDO::FETCH_COLUMN) as $idMontado) {
-                $this->desfazTime($id, (int) $idMontado);
-            }
+            foreach ($voltam as $idVolta) {
+                $ladoVolta = $idVolta === (int) $partida['id_time_a'] ? 'a' : 'b';
 
-            $stmt = $this->_conexao->prepare(
-                'SELECT id_jogador, score, ordem FROM jogos_fila WHERE id_jogo = ? AND id_partida_saiu = ? ORDER BY ordem ASC, id ASC'
-            );
-            $stmt->execute([$id, (int) $partida['id']]);
-            $volta = $this->_conexao->prepare(
-                'INSERT INTO jogos_times_jogadores (id_time, id_jogador, score, ordem) VALUES (?, ?, ?, ?)'
-            );
-            foreach ($stmt->fetchAll() as $linha) {
-                $volta->execute([$saiu, (int) $linha['id_jogador'], $linha['score'], (int) $linha['ordem']]);
+                // Se o próximo time já tinha sido montado à mão com esse colete, ele se desfaz: os jogadores voltam para o começo da lista.
+                $stmt = $this->_conexao->prepare('SELECT id FROM jogos_times WHERE id_jogo = ? AND colete = ? AND id NOT IN (' . $this->placeholders($voltam) . ')');
+                $stmt->execute(array_merge([$id, (int) $partida['colete_' . $ladoVolta]], $voltam));
+                foreach ($stmt->fetchAll(\PDO::FETCH_COLUMN) as $idMontado) {
+                    $this->desfazTime($id, (int) $idMontado);
+                }
+
+                // Saindo os dois, cada jogador volta para o time de onde saiu (quem não tem a marca vai para o último).
+                $filtro = '';
+                $params = [$id, (int) $partida['id']];
+                if (count($voltam) > 1) {
+                    $filtro = $idVolta === $saiu ? ' AND (id_time_saiu IS NULL OR id_time_saiu <> ?)' : ' AND id_time_saiu = ?';
+                    $params[] = $idVolta === $saiu ? (int) $partida['id_time_saiu_primeiro'] : $idVolta;
+                }
+                $stmt = $this->_conexao->prepare(
+                    'SELECT id, id_jogador, score, ordem FROM jogos_fila WHERE id_jogo = ? AND id_partida_saiu = ?' . $filtro . ' ORDER BY ordem ASC, id ASC'
+                );
+                $stmt->execute($params);
+                $volta = $this->_conexao->prepare(
+                    'INSERT INTO jogos_times_jogadores (id_time, id_jogador, score, ordem) VALUES (?, ?, ?, ?)'
+                );
+                $apaga = $this->_conexao->prepare('DELETE FROM jogos_fila WHERE id = ?');
+                foreach ($stmt->fetchAll() as $linha) {
+                    $volta->execute([$idVolta, (int) $linha['id_jogador'], $linha['score'], (int) $linha['ordem']]);
+                    $apaga->execute([(int) $linha['id']]);
+                }
+
+                $stmt = $this->_conexao->prepare('UPDATE jogos_times SET colete = ?, cor = ? WHERE id = ? AND id_jogo = ?');
+                $stmt->execute([(int) $partida['colete_' . $ladoVolta], $partida['cor_' . $ladoVolta], $idVolta, $id]);
             }
-            $stmt = $this->_conexao->prepare('DELETE FROM jogos_fila WHERE id_jogo = ? AND id_partida_saiu = ?');
-            $stmt->execute([$id, (int) $partida['id']]);
             $this->renumeraFila($id);
-
-            $stmt = $this->_conexao->prepare('UPDATE jogos_times SET colete = ?, cor = ? WHERE id = ? AND id_jogo = ?');
-            $stmt->execute([(int) $partida['colete_' . $ladoSaiu], $partida['cor_' . $ladoSaiu], $saiu, $id]);
 
             $stmt = $this->_conexao->prepare(
                 "UPDATE jogos_partidas SET situacao = 'em_andamento', finalizada_em = NULL, lado_vencedor = NULL,
                         id_time_saiu = NULL, desempate = NULL, desempate_lado_par = NULL,
-                        desempate_num_a = NULL, desempate_num_b = NULL WHERE id = ?"
+                        desempate_num_a = NULL, desempate_num_b = NULL, id_time_saiu_primeiro = NULL WHERE id = ?"
             );
             $stmt->execute([(int) $partida['id']]);
 
@@ -399,8 +459,12 @@ class Partidas extends Conect
             $this->exige($partida['situacao'] === 'em_andamento', 'Só dá para descartar a partida em andamento.');
 
             // O time que entrou se desfaz: os jogadores voltam para o começo da lista, na mesma ordem.
+            // Se entraram dois times, voltam os dois (o do colete 1 na frente, como estavam na lista).
             if ($partida['id_time_entrou']) {
-                $entrou = (int) $partida['id_time_entrou'];
+                $entraram = [(int) $partida['id_time_entrou']];
+                if ($partida['id_time_entrou_2']) {
+                    $entraram[] = (int) $partida['id_time_entrou_2'];
+                }
 
                 $stmt = $this->_conexao->prepare(
                     "SELECT tj.id_jogador, tj.score, COALESCE(pj.emprestado, 'n') AS emprestado
@@ -408,8 +472,11 @@ class Partidas extends Conect
                      LEFT JOIN jogos_partidas_jogadores pj ON pj.id_partida = ? AND pj.id_jogador = tj.id_jogador
                      WHERE tj.id_time = ? ORDER BY tj.ordem ASC, tj.id ASC"
                 );
-                $stmt->execute([(int) $partida['id'], $entrou]);
-                $voltam = $stmt->fetchAll();
+                $voltam = [];
+                foreach ($entraram as $entrou) {
+                    $stmt->execute([(int) $partida['id'], $entrou]);
+                    $voltam = array_merge($voltam, $stmt->fetchAll());
+                }
 
                 // Partida de onde eles tinham saído (a última encerrada antes desta).
                 $stmt = $this->_conexao->prepare(
@@ -433,7 +500,9 @@ class Partidas extends Conect
                 }
 
                 $stmt = $this->_conexao->prepare('DELETE FROM jogos_times WHERE id = ? AND id_jogo = ?');
-                $stmt->execute([$entrou, $id]);
+                foreach ($entraram as $entrou) {
+                    $stmt->execute([$entrou, $id]);
+                }
                 $this->renumeraFila($id);
             }
 
@@ -486,11 +555,17 @@ class Partidas extends Conect
             $ultimaReabrivel = $historico[0]['id'];
         }
 
+        // Empate com dois times completos esperando: podem sair os dois times.
+        $fila = $this->filaParaTela($jogo);
+        if ($atual) {
+            $atual['pode_sair_os_dois'] = count($fila) >= 2 * max(1, (int) $jogo['jogadores_por_time']);
+        }
+
         return [
             'coletes' => $this->coletes($jogo),
             'partida_atual' => $atual,
             'proxima' => $this->plano($jogo),
-            'fila' => $this->filaParaTela($jogo),
+            'fila' => $fila,
             'historico' => $historico,
             'partida_reabrivel' => $ultimaReabrivel,
             'artilheiros' => $this->artilheiros($id),
@@ -678,8 +753,15 @@ class Partidas extends Conect
                 'saiu' => $nomeSaiu,
                 'colete_saiu' => $ultima['colete_nome_' . $ladoSaiu],
                 'lado_saiu' => $ladoSaiu,
+                'saem_os_dois' => !empty($ultima['id_time_saiu_primeiro']),
+                'saiu_primeiro' => empty($ultima['id_time_saiu_primeiro']) ? null
+                    : $ultima['nome_' . ($ladoSaiu === 'a' ? 'b' : 'a')],
             ],
         ];
+
+        if (!empty($ultima['id_time_saiu_primeiro'])) {
+            return $this->planoSaemOsDois($jogo, $ultima, $elenco, $resultado);
+        }
 
         if (!isset($elenco[$ficaId]) || !$elenco[$ficaId]['jogadores']) {
             return $resultado + ['erro' => 'O time que ficou na quadra está sem jogadores. Ajuste os times antes de continuar.'];
@@ -766,6 +848,92 @@ class Partidas extends Conect
             'faltam' => max(0, $porTime - count($jogadores)),
             'por_time' => $porTime,
             'revanche' => $doSaiu === count($jogadores),
+            'fila_restante' => $restante,
+        ];
+    }
+
+    /**
+     * Próxima partida depois de um empate em que saíram os dois times: entram os dois primeiros
+     * blocos da lista (o primeiro com o colete 1, o segundo com o colete 2). Um colete que já
+     * tem time montado à mão entra com esse time.
+     */
+    private function planoSaemOsDois(array $jogo, array $ultima, array $elenco, array $resultado)
+    {
+        $id = (int) $jogo['id'];
+        $porTime = max(1, (int) $jogo['jogadores_por_time']);
+        $coletes = $this->coletes($jogo);
+        $fila = $this->filaDoJogo($id);
+        $nomes = [(int) $ultima['id_time_a'] => $ultima['nome_a'], (int) $ultima['id_time_b'] => $ultima['nome_b']];
+
+        $stmt = $this->_conexao->prepare('SELECT COUNT(*) FROM jogos_times WHERE id_jogo = ?');
+        $stmt->execute([$id]);
+        $numeroNome = (int) $stmt->fetchColumn();
+
+        $lados = [];
+        $usados = 0;
+        $faltam = 0;
+        foreach ([1, 2] as $numeroColete) {
+            $colete = $coletes[$numeroColete - 1];
+            $montado = null;
+            foreach ($elenco as $t) {
+                if ($t['colete'] === $numeroColete) {
+                    $montado = $t;
+                }
+            }
+
+            if ($montado) {
+                $time = $this->resumoTime($montado, $colete) + ['manual' => true];
+                if (!$time['jogadores']) {
+                    return $resultado + ['erro' => 'O ' . $time['nome'] . ' está sem jogadores. Monte o time ou esvazie os times de novo.'];
+                }
+            } else {
+                $jogadores = [];
+                $soma = 0.0;
+                foreach (array_slice($fila, $usados, $porTime) as $f) {
+                    $veio = (int) $f['id_partida_saiu'] === (int) $ultima['id'];
+                    $idOrigem = (int) $f['id_time_saiu'];
+                    $soma += (float) $f['score'];
+                    $jogadores[] = [
+                        'id_jogador' => (int) $f['id_jogador'],
+                        'nome' => $f['nome'],
+                        'score' => (float) $f['score'],
+                        'ordem' => (int) $f['ordem'],
+                        'veio_do_saiu' => $veio,
+                        'origem' => $veio ? (isset($nomes[$idOrigem]) ? $nomes[$idOrigem] : null) : null,
+                    ];
+                }
+                $usados += count($jogadores);
+                if (!$jogadores) {
+                    return $resultado + ['erro' => 'Não há jogadores na lista de espera para formar os dois times.'];
+                }
+                $numeroNome++;
+                $time = [
+                    'id' => 0,
+                    'nome' => 'Time ' . $numeroNome,
+                    'jogadores' => $jogadores,
+                    'soma' => round($soma, 1),
+                    'colete' => (int) $colete['numero'],
+                    'colete_nome' => $colete['nome'],
+                    'cor' => $colete['cor'],
+                    'manual' => false,
+                ];
+            }
+            $faltam += max(0, $porTime - count($time['jogadores']));
+            $lados[$numeroColete] = $time;
+        }
+
+        $restante = [];
+        foreach (array_slice($fila, $usados) as $f) {
+            $restante[] = ['id_jogador' => (int) $f['id_jogador'], 'nome' => $f['nome']];
+        }
+
+        return $resultado + [
+            'ambos' => true,
+            'lado_a' => $lados[1],
+            'lado_b' => $lados[2],
+            'da_lista' => $usados,
+            'faltam' => $faltam,
+            'por_time' => $porTime,
             'fila_restante' => $restante,
         ];
     }
@@ -863,7 +1031,7 @@ class Partidas extends Conect
     private function filaDoJogo($idJogo)
     {
         $stmt = $this->_conexao->prepare(
-            'SELECT f.id_jogador, j.nome, f.score, f.ordem, f.id_partida_saiu, p.numero AS saiu_numero
+            'SELECT f.id_jogador, j.nome, f.score, f.ordem, f.id_partida_saiu, f.id_time_saiu, p.numero AS saiu_numero
              FROM jogos_fila f
              JOIN jogadores j ON j.id = f.id_jogador
              LEFT JOIN jogos_partidas p ON p.id = f.id_partida_saiu
@@ -941,10 +1109,10 @@ class Partidas extends Conect
         $ordem = (int) $stmt->fetchColumn();
 
         $novo = $this->_conexao->prepare(
-            'INSERT INTO jogos_fila (id_jogo, id_jogador, ordem, score, id_partida_saiu) VALUES (?, ?, ?, ?, ?)'
+            'INSERT INTO jogos_fila (id_jogo, id_jogador, ordem, score, id_partida_saiu, id_time_saiu) VALUES (?, ?, ?, ?, ?, ?)'
         );
         foreach ($jogadores as $jg) {
-            $novo->execute([(int) $idJogo, (int) $jg['id_jogador'], ++$ordem, $jg['score'], (int) $idPartida]);
+            $novo->execute([(int) $idJogo, (int) $jg['id_jogador'], ++$ordem, $jg['score'], (int) $idPartida, (int) $idTime]);
         }
 
         $stmt = $this->_conexao->prepare('DELETE FROM jogos_times_jogadores WHERE id_time = ?');
@@ -1132,7 +1300,7 @@ class Partidas extends Conect
         $lado = function ($l) use ($p, $jogadores, $contundidos, $placar) {
             return [
                 'id_time' => (int) $p['id_time_' . $l],
-                'entrou' => $p['id_time_entrou'] !== null && (int) $p['id_time_entrou'] === (int) $p['id_time_' . $l],
+                'entrou' => in_array((int) $p['id_time_' . $l], [(int) $p['id_time_entrou'], (int) $p['id_time_entrou_2']], true),
                 'nome' => $p['nome_' . $l],
                 'colete' => (int) $p['colete_' . $l],
                 'colete_nome' => $p['colete_nome_' . $l],
@@ -1154,6 +1322,8 @@ class Partidas extends Conect
             'lado_vencedor' => $p['lado_vencedor'],
             'id_time_saiu' => $p['id_time_saiu'] ? (int) $p['id_time_saiu'] : null,
             'lado_saiu' => !$p['id_time_saiu'] ? null : ((int) $p['id_time_saiu'] === (int) $p['id_time_a'] ? 'a' : 'b'),
+            'saem_os_dois' => !empty($p['id_time_saiu_primeiro']),
+            'id_time_saiu_primeiro' => empty($p['id_time_saiu_primeiro']) ? null : (int) $p['id_time_saiu_primeiro'],
             'desempate' => $this->descreveDesempate($p),
             'a' => $lado('a'),
             'b' => $lado('b'),

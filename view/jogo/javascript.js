@@ -9,6 +9,7 @@ $(function () {
     var SANFONAS = {};   // seções abertas/fechadas: {chave: true|false}
     try { SANFONAS = JSON.parse(localStorage.getItem('jogo_sanfonas') || '{}') || {}; } catch (e) { SANFONAS = {}; }
     var modoDesempate = 'par_impar'; // como decidir o empate na folha de encerrar
+    var saemOsDois = false;          // empate: saem os dois times (com dois times completos esperando)
     var arrasto = null;  // jogador sendo arrastado (ver "arrastar e soltar")
 
     // ---------- chamadas ----------
@@ -266,18 +267,23 @@ $(function () {
     // Como o empate foi decidido, em linhas curtas (histórico) ou no cartão grande (resultado da última).
     function nomeLado(P, l) { return esc(P['colete_nome_' + l] || P[l].colete_nome); }
 
-    function textoDesempateCurto(D, nomes) {
+    function textoDesempateCurto(D, nomes, dois) {
         if (!D) { return ''; }
-        if (D.tipo === 'manual') { return 'Empate · quem saiu foi escolhido pelo administrador'; }
+        if (D.tipo === 'manual') {
+            return dois ? 'Empate · saíram os dois; o administrador escolheu quem voltou primeiro' : 'Empate · quem saiu foi escolhido pelo administrador';
+        }
         return 'Par ou ímpar: ' + nomes.a + ' (' + (D.lado_par === 'a' ? 'par' : 'ímpar') + ') ' + D.num_a + ' + ' + nomes.b + ' (' + (D.lado_par === 'b' ? 'par' : 'ímpar') + ') ' + D.num_b +
-            ' = ' + D.soma + ', deu ' + (D.resultado === 'par' ? 'par' : 'ímpar') + ' · ' + nomes[D.lado_ganhou] + ' ficou';
+            ' = ' + D.soma + ', deu ' + (D.resultado === 'par' ? 'par' : 'ímpar') + ' · ' +
+            (dois ? 'saíram os dois; ' + nomes[D.lado_ganhou] + ' voltou primeiro' : nomes[D.lado_ganhou] + ' ficou');
     }
 
     function cartaoDesempate(U) {
         var D = U.desempate;
         if (!D) { return ''; }
         if (D.tipo === 'manual') {
-            return '<div class="desempate"><div class="des-txt">Empate: o administrador escolheu quem saiu (<b>' + esc(U.saiu) + '</b>).</div></div>';
+            return '<div class="desempate"><div class="des-txt">' + (U.saem_os_dois
+                ? 'Empate: saíram os dois times e o administrador escolheu quem volta primeiro (<b>' + esc(U.saiu_primeiro) + '</b>).'
+                : 'Empate: o administrador escolheu quem saiu (<b>' + esc(U.saiu) + '</b>).') + '</div></div>';
         }
         var nome = { a: esc(U.colete_nome_a), b: esc(U.colete_nome_b) };
         var cor = { a: U.cor_a, b: U.cor_b };
@@ -286,7 +292,8 @@ $(function () {
         };
         return '<div class="desempate"><div class="des-titulo">Par ou ímpar</div><div class="des-nums">' + lado('a', D.num_a) + '<span class="des-op">+</span>' + lado('b', D.num_b) +
             '<span class="des-op">=</span><div class="des-soma"><small>soma</small><b>' + D.soma + '</b></div></div>' +
-            '<div class="des-txt">Deu <b>' + (D.resultado === 'par' ? 'par' : 'ímpar') + '</b>: o colete <b>' + nome[D.lado_ganhou] + '</b> ganhou e fica na quadra.</div></div>';
+            '<div class="des-txt">Deu <b>' + (D.resultado === 'par' ? 'par' : 'ímpar') + '</b>: o colete <b>' + nome[D.lado_ganhou] + '</b> ganhou e ' +
+            (U.saem_os_dois ? 'volta primeiro (saíram os dois times).' : 'fica na quadra.') + '</div></div>';
     }
 
     function blocoProxima(X) {
@@ -304,7 +311,7 @@ $(function () {
 
         h += '<div class="sec-head-lg">Próxima partida</div>' +
             '<div class="card-ios resultado-ultima"><div>Partida ' + U.numero + ': ' + esc(U.nome_a) + ' <b>' + U.gols_a + ' × ' + U.gols_b + '</b> ' + esc(U.nome_b) + '</div>' +
-            '<span class="chip ' + (U.empate ? 'laranja' : 'verde') + '">' + esc(U.saiu) + ' saiu</span></div>';
+            '<span class="chip ' + (U.empate ? 'laranja' : 'verde') + '">' + (U.saem_os_dois ? 'Saíram os dois' : esc(U.saiu) + ' saiu') + '</span></div>';
         if (U.desempate) { h += cartaoDesempate(U); }
         if (J.partida_reabrivel) {
             h += '<div style="padding:0 4px 8px"><button type="button" class="btn-plain" style="font-size:15px" data-act="reabrir" data-partida="' + J.partida_reabrivel + '">Encerrei sem querer: reabrir a partida ' + U.numero + '</button></div>';
@@ -312,6 +319,18 @@ $(function () {
 
         if (X.erro) {
             return h + '<div class="banner aviso">' + ICONES.alerta + '<div>' + esc(X.erro) + '</div></div>';
+        }
+
+        if (X.ambos) {
+            var papel = function (t, i) { return t.manual ? 'Entra (montado à mão)' : 'Entra (' + i + 'º time da lista)'; };
+            h += '<div class="versus">' + cardLado(X.lado_a, papel(X.lado_a, 1), mexe, !X.lado_a.manual) +
+                cardLado(X.lado_b, papel(X.lado_b, X.lado_a.manual ? 1 : 2), mexe, !X.lado_b.manual) + '</div>' +
+                '<div class="sec-foot" style="padding-top:0">Saíram os dois times. Entram os primeiros da lista: o 1º time com o colete ' + esc(X.lado_a.colete_nome) +
+                ' e o 2º com o colete ' + esc(X.lado_b.colete_nome) + '. Quem ganhar fica, como sempre.</div>';
+            if (X.faltam > 0) {
+                h += '<div class="banner aviso mt-2">' + ICONES.alerta + '<div>Faltam ' + X.faltam + ' jogador' + (X.faltam === 1 ? '' : 'es') + ' para os dois times ficarem com ' + X.por_time + ' e não há mais ninguém na lista.</div></div>';
+            }
+            return h + '<button type="button" class="btn-ios verde bloco mt-3" data-act="iniciar">Iniciar partida</button>';
         }
 
         h += '<div class="versus">' + cardLado(X.fica, 'Fica na quadra', mexe, false) +
@@ -388,7 +407,8 @@ $(function () {
 
         // Entre uma partida e outra os primeiros da lista já aparecem no cartão "Entra"; aqui fica o resto.
         var X = J.proxima;
-        var pulo = (X && !X.primeira && !X.erro && !X.manual) ? X.entra.jogadores.length : 0;
+        var pulo = (X && !X.primeira && !X.erro && X.ambos) ? X.da_lista
+            : ((X && !X.primeira && !X.erro && !X.manual) ? X.entra.jogadores.length : 0);
         var lista = J.fila.slice(pulo);
 
         // Dentro da seção "Lista de espera" o título só aparece quando há algo antes (cartões dos times) ou quando é o resto da lista.
@@ -422,7 +442,7 @@ $(function () {
             '<div class="row-end"><button type="button" class="btn-ios peq sec" data-act="por-time" data-n="' + (J.jogadores_por_time - 1) + '"' + (J.jogadores_por_time <= 2 ? ' disabled' : '') + ' aria-label="Menos um por time">−</button>' +
             '<b style="min-width:24px;text-align:center">' + J.jogadores_por_time + '</b>' +
             '<button type="button" class="btn-ios peq sec" data-act="por-time" data-n="' + (J.jogadores_por_time + 1) + '"' + (J.jogadores_por_time >= 11 ? ' disabled' : '') + ' aria-label="Mais um por time">+</button></div></div></div>';
-        if (J.times.length) {
+        if (J.times.length || (J.tem_partidas && !J.partida_atual)) {
             h += '<button type="button" class="btn-ios sec bloco mt-2" data-act="montar">Montar times à mão</button>' +
                 '<div class="sec-foot">Esvazie os times e escolha, um por um, quem vai para cada colete.</div>';
         }
@@ -463,11 +483,11 @@ $(function () {
     function cardHistorico(p) {
         var nomes = { a: p.a.colete_nome, b: p.b.colete_nome };
         var h = '<div class="hist-card"><div class="hist-top"><b>Partida ' + p.numero + '</b><span>' + esc(p.hora) + ' · ' + duracao(p.segundos) + (p.lado_vencedor ? '' : ' · empate') + '</span></div>' +
-            '<div class="hist-placar">' + histLado(p.a, p.lado_vencedor === 'a', p.id_time_saiu === p.a.id_time, false) +
+            '<div class="hist-placar">' + histLado(p.a, p.lado_vencedor === 'a', p.saem_os_dois || p.id_time_saiu === p.a.id_time, false) +
             '<div class="hist-nums">' + p.a.gols + ' × ' + p.b.gols + '</div>' +
-            histLado(p.b, p.lado_vencedor === 'b', p.id_time_saiu === p.b.id_time, true) + '</div>';
+            histLado(p.b, p.lado_vencedor === 'b', p.saem_os_dois || p.id_time_saiu === p.b.id_time, true) + '</div>';
         if (p.desempate) {
-            h += '<div class="hist-sub">🎲 ' + esc(textoDesempateCurto(p.desempate, nomes)) + '</div>';
+            h += '<div class="hist-sub">🎲 ' + esc(textoDesempateCurto(p.desempate, nomes, p.saem_os_dois)) + '</div>';
         }
         if (p.gols.length) {
             h += '<div class="hist-sub">' + p.gols.map(function (g) { return golTag(g, p); }).join('') + '</div>';
@@ -654,6 +674,10 @@ $(function () {
         var X = J.proxima;
         var enviar = function () { chama('partida_iniciar', {}, aviso); };
 
+        if (X && X.ambos && X.faltam > 0) {
+            confirmar('Os times vão jogar incompletos (faltam ' + X.faltam + ' de ' + (X.por_time * 2) + ' jogadores). Iniciar assim mesmo?', 'Iniciar partida', false, enviar);
+            return;
+        }
         if (X && !X.primeira && X.faltam > 0) {
             confirmar('O ' + X.entra.nome + ' vai jogar com ' + X.entra.jogadores.length + ' de ' + X.por_time + ' jogadores. Iniciar assim mesmo?', 'Iniciar partida', false, enviar);
             return;
@@ -860,51 +884,78 @@ $(function () {
 
         if (empate) {
             modoDesempate = 'par_impar';
-            h += '<div class="banner aviso">' + ICONES.alerta + '<div>Deu empate. Como decidir quem sai da quadra?</div></div>' +
-                '<div class="segmented mb-3" id="segDesempate"><button type="button" class="ativo" data-modo="par_impar">Par ou ímpar</button><button type="button" data-modo="manual">Escolher</button></div>';
-
-            // Par ou ímpar: quem fica com o PAR; o outro fica com o ÍMPAR.
-            h += '<div id="painelParImpar"><div class="sec-title" style="margin-top:0">Quem fica com o par?</div><div class="inset-list">';
-            ['a', 'b'].forEach(function (l, i) {
-                var L = P[l];
-                h += '<label class="row-item tappable">' + dot(L.cor) +
-                    '<div class="row-main"><div class="row-title">' + esc(L.colete_nome) + ' · ' + esc(L.nome) + '</div>' +
-                    '<div class="row-sub">' + (l === 'a' ? 'o ' + esc(P.b.colete_nome) + ' fica com o ímpar' : 'o ' + esc(P.a.colete_nome) + ' fica com o ímpar') + '</div></div>' +
-                    '<input type="radio" name="lado_par" value="' + l + '"' + (i === 0 ? ' checked' : '') + ' style="width:22px;height:22px;accent-color:var(--tint)"></label>';
-            });
-            h += '</div><div class="sec-foot">O app sorteia um número de 0 a 5 (os dedos) para cada time. Soma par: ganha quem ficou com o par. ' +
-                'Soma ímpar: ganha o ímpar. <b>Quem ganha fica na quadra</b>; quem perde sai e vai para o fim da lista. O resultado fica no histórico.</div></div>';
-
-            // Escolha manual
-            h += '<div id="painelManual" class="hidden"><div class="inset-list">';
-            ['a', 'b'].forEach(function (l) {
-                var L = P[l];
-                h += '<label class="row-item tappable">' + dot(L.cor) +
-                    '<div class="row-main"><div class="row-title">Sai: ' + esc(L.nome) + ' · ' + esc(L.colete_nome) + '</div>' +
-                    '<div class="row-sub">' + (L.sequencia ? L.sequencia + ' partida' + (L.sequencia === 1 ? '' : 's') + ' seguida' + (L.sequencia === 1 ? '' : 's') + ' na quadra' : 'acabou de entrar') + '</div></div>' +
-                    '<input type="radio" name="id_time_saiu" value="' + L.id_time + '"' + (P.sai_padrao === l ? ' checked' : '') + ' style="width:22px;height:22px;accent-color:var(--tint)"></label>';
-            });
-            h += '</div><div class="sec-foot">Sugestão: sai quem está há mais partidas na quadra.</div></div>';
-        } else {
+            saemOsDois = false;
+            if (P.pode_sair_os_dois) {
+                h += '<div class="banner aviso">' + ICONES.alerta + '<div>Deu empate e há dois times completos esperando. Quem sai da quadra?</div></div>' +
+                    '<div class="segmented mb-3" id="segQuemSai"><button type="button" class="ativo" data-dois="0">Sai um time</button><button type="button" data-dois="1">Saem os dois</button></div>';
+            } else {
+                h += '<div class="banner aviso">' + ICONES.alerta + '<div>Deu empate. Como decidir quem sai da quadra?</div></div>';
+            }
+            h += '<div class="segmented mb-3" id="segDesempate"><button type="button" class="ativo" data-modo="par_impar">Par ou ímpar</button><button type="button" data-modo="manual">Escolher</button></div>' +
+                '<div id="painelDesempate"></div>';
+                } else {
             var v = P.a.gols > P.b.gols ? P.a : P.b, p = v === P.a ? P.b : P.a;
             h += '<div class="sec-foot" style="font-size:15px">O <b>' + esc(v.nome) + '</b> (colete ' + esc(v.colete_nome) + ') ganhou e fica. ' +
                 'O <b>' + esc(p.nome) + '</b> sai e vai para o fim da lista; o próximo time sai dos primeiros da lista e veste o colete ' + esc(p.colete_nome) + '.</div>';
         }
         $('#encerrarCorpo').html(h);
+        if (empate) { desenhaDesempate(); }
         $('#btnEncerrarOk').text(empate ? 'Sortear' : 'Encerrar').prop('disabled', false);
         abrirFolha('#modalEncerrar');
+    }
+
+    // Painel do empate: par ou ímpar ou escolha manual; saindo um time (quem ganha fica) ou os dois
+    // (quem ganha volta primeiro: vai para a lista antes do outro).
+    function desenhaDesempate() {
+        var P = J.partida_atual;
+        var h = '';
+        if (modoDesempate === 'par_impar') {
+            h += '<div class="sec-title" style="margin-top:0">Quem fica com o par?</div><div class="inset-list">';
+            ['a', 'b'].forEach(function (l, i) {
+                var L = P[l], O = P[l === 'a' ? 'b' : 'a'];
+                h += '<label class="row-item tappable">' + dot(L.cor) +
+                    '<div class="row-main"><div class="row-title">' + esc(L.colete_nome) + ' · ' + esc(L.nome) + '</div>' +
+                    '<div class="row-sub">o ' + esc(O.colete_nome) + ' fica com o ímpar</div></div>' +
+                    '<input type="radio" name="lado_par" value="' + l + '"' + (i === 0 ? ' checked' : '') + ' style="width:22px;height:22px;accent-color:var(--tint)"></label>';
+            });
+            h += '</div><div class="sec-foot">O app sorteia um número de 0 a 5 (os dedos) para cada time. Soma par: ganha quem ficou com o par. Soma ímpar: ganha o ímpar. ' +
+                (saemOsDois
+                    ? '<b>Os dois times saem</b> e vão para o fim da lista; <b>quem ganha vai na frente</b> e volta primeiro nas próximas partidas. Entram os dois primeiros times da lista.'
+                    : '<b>Quem ganha fica na quadra</b>; quem perde sai e vai para o fim da lista.') +
+                ' O resultado fica no histórico.</div>';
+        } else {
+            var campo = saemOsDois ? 'id_time_primeiro' : 'id_time_saiu';
+            h += '<div class="inset-list">';
+            ['a', 'b'].forEach(function (l) {
+                var L = P[l];
+                var marcado = !saemOsDois && P.sai_padrao === l;
+                h += '<label class="row-item tappable">' + dot(L.cor) +
+                    '<div class="row-main"><div class="row-title">' + (saemOsDois ? 'Volta primeiro: ' : 'Sai: ') + esc(L.nome) + ' · ' + esc(L.colete_nome) + '</div>' +
+                    '<div class="row-sub">' + (L.sequencia ? L.sequencia + ' partida' + (L.sequencia === 1 ? '' : 's') + ' seguida' + (L.sequencia === 1 ? '' : 's') + ' na quadra' : 'acabou de entrar') + '</div></div>' +
+                    '<input type="radio" name="' + campo + '" value="' + L.id_time + '"' + (marcado ? ' checked' : '') + ' style="width:22px;height:22px;accent-color:var(--tint)"></label>';
+            });
+            h += '</div><div class="sec-foot">' + (saemOsDois
+                ? 'Os dois times saem e vão para o fim da lista; o escolhido vai na frente e volta primeiro. Entram os dois primeiros times da lista.'
+                : 'Sugestão: sai quem está há mais partidas na quadra.') + '</div>';
+        }
+        $('#painelDesempate').html(h);
+        $('#btnEncerrarOk').text(modoDesempate === 'par_impar' ? 'Sortear' : 'Encerrar')
+            .prop('disabled', modoDesempate === 'manual' && !$('#painelDesempate input[type=radio]:checked').length);
     }
 
     $('#encerrarCorpo').on('click', '#segDesempate button', function () {
         modoDesempate = String($(this).data('modo'));
         $('#segDesempate button').removeClass('ativo');
         $(this).addClass('ativo');
-        $('#painelParImpar').toggleClass('hidden', modoDesempate !== 'par_impar');
-        $('#painelManual').toggleClass('hidden', modoDesempate !== 'manual');
-        $('#btnEncerrarOk').text(modoDesempate === 'par_impar' ? 'Sortear' : 'Encerrar')
-            .prop('disabled', modoDesempate === 'manual' && !$('input[name=id_time_saiu]:checked').length);
+        desenhaDesempate();
     });
-    $('#encerrarCorpo').on('change', 'input[name=id_time_saiu]', function () { $('#btnEncerrarOk').prop('disabled', false); });
+    $('#encerrarCorpo').on('click', '#segQuemSai button', function () {
+        saemOsDois = String($(this).data('dois')) === '1';
+        $('#segQuemSai button').removeClass('ativo');
+        $(this).addClass('ativo');
+        desenhaDesempate();
+    });
+    $('#encerrarCorpo').on('change', '#painelDesempate input[type=radio]', function () { $('#btnEncerrarOk').prop('disabled', false); });
 
     $('#formEncerrar').on('submit', function (e) {
         e.preventDefault();
@@ -912,8 +963,11 @@ $(function () {
         if (!P) { return; }
         var empate = P.a.gols === P.b.gols;
         var dados = { id_partida: P.id };
+        if (empate && saemOsDois) { dados.saem_os_dois = 1; }
         if (empate && modoDesempate === 'par_impar') {
             dados.lado_par = $('input[name=lado_par]:checked').val() || 'a';
+        } else if (empate && saemOsDois) {
+            dados.id_time_primeiro = $('input[name=id_time_primeiro]:checked').val() || 0;
         } else if (empate) {
             dados.id_time_saiu = $('input[name=id_time_saiu]:checked').val() || 0;
         }
@@ -1269,14 +1323,18 @@ $(function () {
         }
         h += '</div>';
 
+        var doisSairam = J.proxima && J.proxima.ultima && J.proxima.ultima.saem_os_dois;
         if (times.length < 2 && !J.partida_atual) {
-            h += '<button type="button" class="btn-ios sec bloco mt-3" data-montar-entra="1">Montar também o time que entra</button>' +
-                '<div class="sec-foot">Hoje o próximo time sai dos primeiros da lista. Com isso ele fica vazio, com o colete livre, e você escolhe quem entra.</div>';
+            h += doisSairam
+                ? '<button type="button" class="btn-ios sec bloco mt-3" data-montar-entra="1">Montar os dois times que entram</button>' +
+                  '<div class="sec-foot">Saíram os dois times, e os próximos saem dos primeiros da lista. Com isso eles ficam vazios, cada um com um colete, e você escolhe quem entra.</div>'
+                : '<button type="button" class="btn-ios sec bloco mt-3" data-montar-entra="1">Montar também o time que entra</button>' +
+                  '<div class="sec-foot">Hoje o próximo time sai dos primeiros da lista. Com isso ele fica vazio, com o colete livre, e você escolhe quem entra.</div>';
         }
 
-        if (times.length === 2 && J.tem_partidas && !J.partida_atual) {
-            h += '<button type="button" class="btn-ios sec bloco mt-3" data-desfazer-entra="1">Próximo time volta a sair da lista</button>' +
-                '<div class="sec-foot">Desfaz o time montado à mão: quem estava nele volta para o começo da lista.</div>';
+        if (J.tem_partidas && !J.partida_atual && (times.length === 2 || (doisSairam && times.length))) {
+            h += '<button type="button" class="btn-ios sec bloco mt-3" data-desfazer-entra="1">' + (doisSairam ? 'Próximos times voltam a sair da lista' : 'Próximo time volta a sair da lista') + '</button>' +
+                '<div class="sec-foot">Desfaz ' + (doisSairam ? 'os times montados' : 'o time montado') + ' à mão: quem estava ' + (doisSairam ? 'neles' : 'nele') + ' volta para o começo da lista.</div>';
         }
 
         var temGente = times.some(function (t) { return t.jogadores.length > 0; });

@@ -73,7 +73,7 @@ $(function () {
         var D = p.desempate;
         if (!D) { return ''; }
         if (D.tipo === 'manual') {
-            return '<div class="desempate"><div class="des-txt">Empate · o administrador escolheu quem saiu.</div></div>';
+            return '<div class="desempate"><div class="des-txt">' + (p.saem_os_dois ? 'Empate · saíram os dois times; o administrador escolheu quem voltou primeiro.' : 'Empate · o administrador escolheu quem saiu.') + '</div></div>';
         }
         var nome = { a: esc(p.a.colete_nome), b: esc(p.b.colete_nome) };
         var lado = function (l, num) {
@@ -81,16 +81,16 @@ $(function () {
         };
         return '<div class="desempate"><div class="des-titulo">Empate: par ou ímpar</div><div class="des-nums">' + lado('a', D.num_a) + '<span class="des-op">+</span>' + lado('b', D.num_b) +
             '<span class="des-op">=</span><div class="des-soma"><small>soma</small><b>' + D.soma + '</b></div></div>' +
-            '<div class="des-txt">Deu <b>' + (D.resultado === 'par' ? 'par' : 'ímpar') + '</b>: o colete <b>' + nome[D.lado_ganhou] + '</b> ganhou e ficou na quadra.</div></div>';
+            '<div class="des-txt">Deu <b>' + (D.resultado === 'par' ? 'par' : 'ímpar') + '</b>: o colete <b>' + nome[D.lado_ganhou] + '</b> ganhou e ' + (p.saem_os_dois ? 'voltou primeiro (saíram os dois times).' : 'ficou na quadra.') + '</div></div>';
     }
 
     function cardPartida(p) {
         var vivo = p.situacao !== 'finalizada';
         var h = '<div class="hist-card rel-partida"><div class="hist-top"><b>Partida ' + p.numero + '</b><span>' + esc(p.hora) + (p.hora_fim ? '–' + esc(p.hora_fim) : '') + ' · ' + minutos(p.segundos) + ' min' +
             (vivo ? ' · em andamento' : (p.lado_vencedor ? '' : ' · empate')) + '</span></div>' +
-            '<div class="hist-placar">' + ladoTopo(p.a, p.lado_vencedor === 'a', p.lado_saiu === 'a', false) +
+            '<div class="hist-placar">' + ladoTopo(p.a, p.lado_vencedor === 'a', p.saem_os_dois || p.lado_saiu === 'a', false) +
             '<div class="hist-nums">' + p.a.gols + ' × ' + p.b.gols + '</div>' +
-            ladoTopo(p.b, p.lado_vencedor === 'b', p.lado_saiu === 'b', true) + '</div>';
+            ladoTopo(p.b, p.lado_vencedor === 'b', p.saem_os_dois || p.lado_saiu === 'b', true) + '</div>';
 
         h += desempate(p);
         h += '<div class="elencos">' + elenco(p.a) + elenco(p.b) + '</div>';

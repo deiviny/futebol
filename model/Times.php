@@ -605,22 +605,27 @@ class Times extends Conect
             $this->exige(!$this->partidaAberta($id), 'Há uma partida em andamento.');
 
             $stmt = $this->_conexao->prepare(
-                "SELECT id_time_a, id_time_b, id_time_saiu FROM jogos_partidas
+                "SELECT id_time_a, id_time_b, id_time_saiu, id_time_saiu_primeiro FROM jogos_partidas
                  WHERE id_jogo = ? AND situacao = 'finalizada' ORDER BY numero DESC, id DESC LIMIT 1"
             );
             $stmt->execute([$id]);
             $ultima = $stmt->fetch();
             $this->exige($ultima, 'Antes da primeira partida os dois times são os do sorteio.');
-            $fica = (int) $ultima['id_time_saiu'] === (int) $ultima['id_time_a'] ? (int) $ultima['id_time_b'] : (int) $ultima['id_time_a'];
+            // Saíram os dois no empate: ninguém ficou, e os dois times montados à mão se desfazem.
+            $fica = $ultima['id_time_saiu_primeiro'] ? 0
+                : ((int) $ultima['id_time_saiu'] === (int) $ultima['id_time_a'] ? (int) $ultima['id_time_b'] : (int) $ultima['id_time_a']);
 
-            $stmt = $this->_conexao->prepare('SELECT id FROM jogos_times WHERE id_jogo = ? AND colete IS NOT NULL AND id <> ?');
+            $stmt = $this->_conexao->prepare('SELECT id FROM jogos_times WHERE id_jogo = ? AND colete IS NOT NULL AND id <> ? ORDER BY colete ASC');
             $stmt->execute([$id, $fica]);
-            $idTime = $stmt->fetchColumn();
-            $this->exige($idTime, 'Não há time montado à mão para desfazer.');
+            $idsTimes = array_map('intval', $stmt->fetchAll(\PDO::FETCH_COLUMN));
+            $this->exige($idsTimes, 'Não há time montado à mão para desfazer.');
 
             $stmt = $this->_conexao->prepare('SELECT id_jogador, score FROM jogos_times_jogadores WHERE id_time = ? ORDER BY ordem ASC, id ASC');
-            $stmt->execute([(int) $idTime]);
-            $voltam = $stmt->fetchAll();
+            $voltam = [];
+            foreach ($idsTimes as $idTime) {
+                $stmt->execute([$idTime]);
+                $voltam = array_merge($voltam, $stmt->fetchAll());
+            }
 
             $stmt = $this->_conexao->prepare('UPDATE jogos_fila SET ordem = ordem + ? WHERE id_jogo = ?');
             $stmt->execute([count($voltam), $id]);
@@ -628,10 +633,12 @@ class Times extends Conect
             foreach ($voltam as $i => $linha) {
                 $novo->execute([$id, (int) $linha['id_jogador'], $i + 1, $linha['score']]);
             }
-            $stmt = $this->_conexao->prepare('DELETE FROM jogos_times_jogadores WHERE id_time = ?');
-            $stmt->execute([(int) $idTime]);
-            $stmt = $this->_conexao->prepare('DELETE FROM jogos_times WHERE id = ? AND id_jogo = ?');
-            $stmt->execute([(int) $idTime, $id]);
+            foreach ($idsTimes as $idTime) {
+                $stmt = $this->_conexao->prepare('DELETE FROM jogos_times_jogadores WHERE id_time = ?');
+                $stmt->execute([$idTime]);
+                $stmt = $this->_conexao->prepare('DELETE FROM jogos_times WHERE id = ? AND id_jogo = ?');
+                $stmt->execute([$idTime, $id]);
+            }
             $this->gravaOrdem($id, $this->idsDaFila($id));
 
             $this->_conexao->commit();
@@ -844,8 +851,8 @@ class Times extends Conect
         $stmt = $this->_conexao->prepare('SELECT colete FROM jogos_times WHERE id_jogo = ? AND colete IS NOT NULL');
         $stmt->execute([$id]);
         $temColete = array_map('intval', $stmt->fetchAll(\PDO::FETCH_COLUMN));
-        if (!$temColete) {
-            return 0; // ainda não sorteado
+        if (!$temColete && !$this->temPartidas($id)) {
+            return 0; // ainda não sorteado (com partidas e sem coletes, saíram os dois times no empate)
         }
 
         $criados = 0;
